@@ -8,7 +8,7 @@ require __DIR__ . '/bootstrap.php';
 // cron is free to fire more often (e.g. hourly), each job decides for itself in runIfDue()
 // whether there's actually something to do right now. Just add further jobs to the list below.
 $jobs = [
-    new \TraktOr\Cron\NightlySyncJob(),
+    new \WatchBaer\Cron\NightlySyncJob(),
 ];
 
 foreach ($jobs as $job) {

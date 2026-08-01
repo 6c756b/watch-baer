@@ -1,6 +1,6 @@
 <?php
 
-namespace TraktOr\Db;
+namespace WatchBaer\Db;
 
 /** Builds the shared WHERE clause for show/movie library filters (genre, status, year, search). */
 final class FilterQueryBuilder

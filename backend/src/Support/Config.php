@@ -1,6 +1,6 @@
 <?php
 
-namespace TraktOr\Support;
+namespace WatchBaer\Support;
 
 use RuntimeException;
 

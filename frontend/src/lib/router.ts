@@ -1,7 +1,7 @@
 import { writable } from "svelte/store";
 
 // import.meta.env.BASE_URL always ends in exactly one "/" -- "" at the domain root (dev
-// and root hosting), otherwise e.g. "/traktor" when built into a subfolder via VITE_BASE_PATH.
+// and root hosting), otherwise e.g. "/watchbaer" when built into a subfolder via VITE_BASE_PATH.
 const BASE_PATH = import.meta.env.BASE_URL.replace(/\/$/, "");
 
 /** Bare path (e.g. "/library") -> full path including subfolder prefix. */

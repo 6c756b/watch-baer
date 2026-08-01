@@ -141,7 +141,6 @@
   <FilterBar
     bind:filters
     {genreOptions}
-    lists={[]}
     showStatusToggle={type === "shows"}
     {sortOptions}
   />
@@ -151,7 +150,7 @@
   {:else if items === null}
     <StateMessage variant="loading" text={$t("common.pageLoading")} />
   {:else if items.length === 0}
-    <StateMessage variant="empty" text={$t("watchlist.empty")} />
+    <StateMessage variant="empty" text={$t("watchlist.empty")} icon="watchlist-empty-raccoon.png" />
   {:else}
     <div class="grid">
       {#each items as item (item.id)}

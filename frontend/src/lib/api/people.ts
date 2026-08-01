@@ -3,7 +3,6 @@ import type { SearchResult } from "./search";
 
 export type CastMember = {
   personId: number;
-  slug: string;
   name: string;
   character: string;
   photoUrl: string | null;
@@ -11,7 +10,6 @@ export type CastMember = {
 
 export type PersonDetail = {
   id: number;
-  slug: string;
   name: string;
   biography: string | null;
   birthday: string | null;

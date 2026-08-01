@@ -1,10 +1,10 @@
 <?php
 
-namespace TraktOr\Auth;
+namespace WatchBaer\Auth;
 
-use TraktOr\Db\Database;
-use TraktOr\Http\Response;
-use TraktOr\Support\Config;
+use WatchBaer\Db\Database;
+use WatchBaer\Http\Response;
+use WatchBaer\Support\Config;
 
 final class AppAuth
 {

@@ -10,7 +10,7 @@ declare(strict_types=1);
 date_default_timezone_set('UTC');
 
 spl_autoload_register(function (string $class): void {
-    $prefix = 'TraktOr\\';
+    $prefix = 'WatchBaer\\';
     if (!str_starts_with($class, $prefix)) {
         return;
     }

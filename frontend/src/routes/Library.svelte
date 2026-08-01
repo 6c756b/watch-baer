@@ -3,8 +3,8 @@
   import { navigate } from "../lib/router";
   import { apiErrorMessage } from "../lib/api/errors";
   import {
-    fetchShows, fetchMovies, fetchGenres, fetchLists,
-    type ShowListItem, type MovieListItem, type LibraryFilters, type TraktList,
+    fetchShows, fetchMovies, fetchGenres,
+    type ShowListItem, type MovieListItem, type LibraryFilters,
   } from "../lib/api/library";
   import FilterBar from "../lib/components/FilterBar.svelte";
   import LibraryCard from "../lib/components/LibraryCard.svelte";
@@ -23,7 +23,6 @@
     if (params.get("year_min")) filters.yearMin = Number(params.get("year_min"));
     if (params.get("year_max")) filters.yearMax = Number(params.get("year_max"));
     if (params.get("rating_min")) filters.ratingMin = Number(params.get("rating_min"));
-    if (params.get("list_id")) filters.listId = Number(params.get("list_id"));
     if (params.get("search")) filters.search = params.get("search")!;
     if (params.get("collection")) filters.collectionOnly = true;
     return { type, filters };
@@ -36,7 +35,6 @@
   let shows = $state<ShowListItem[] | null>(null);
   let movies = $state<MovieListItem[] | null>(null);
   let genreOptions = $state<string[]>([]);
-  let lists = $state<TraktList[]>([]);
   let error = $state("");
 
   const showSortOptions = $derived([
@@ -51,10 +49,8 @@
     { value: "rating", label: $t("library.sort.rating") },
   ]);
 
-  async function loadGenresAndLists() {
-    const [genres, listResult] = await Promise.all([fetchGenres(type), fetchLists()]);
-    genreOptions = genres;
-    lists = listResult;
+  async function loadGenres() {
+    genreOptions = await fetchGenres(type);
   }
 
   async function load() {
@@ -78,7 +74,6 @@
     if (filters.yearMin) params.set("year_min", String(filters.yearMin));
     if (filters.yearMax) params.set("year_max", String(filters.yearMax));
     if (filters.ratingMin) params.set("rating_min", String(filters.ratingMin));
-    if (filters.listId) params.set("list_id", String(filters.listId));
     if (filters.search) params.set("search", filters.search);
     if (filters.collectionOnly) params.set("collection", "1");
     if (filters.sort && filters.sort !== "title") params.set("sort", filters.sort);
@@ -95,7 +90,7 @@
     load();
   });
 
-  onMount(loadGenresAndLists);
+  onMount(loadGenres);
 
   function switchType(next: LibraryType) {
     if (type === next) return;
@@ -103,7 +98,7 @@
     filters = { sort: "title", dir: "" };
     shows = null;
     movies = null;
-    loadGenresAndLists();
+    loadGenres();
   }
 
   const items = $derived(type === "shows" ? shows : movies);
@@ -121,7 +116,6 @@
   <FilterBar
     bind:filters
     {genreOptions}
-    {lists}
     showStatusToggle={type === "shows"}
     sortOptions={type === "shows" ? showSortOptions : movieSortOptions}
   />

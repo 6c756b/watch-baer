@@ -40,6 +40,16 @@ export function formatRelativeTime(mysqlDatetime: string | null, language: strin
   return rtf.format(-diffYears, "year");
 }
 
+/** "2h 42m" style, matching TMDB's own runtime display -- short unit(s) only, omitting a
+ *  zero part instead of e.g. "2h 0m". */
+export function formatRuntime(minutes: number, language: string): string {
+  const hours = Math.floor(minutes / 60);
+  const mins = minutes % 60;
+  if (hours === 0) return translate("detail.runtimeMinutes", language, { m: mins });
+  if (mins === 0) return translate("detail.runtimeHours", language, { h: hours });
+  return translate("detail.runtimeHoursMinutes", language, { h: hours, m: mins });
+}
+
 export function formatAirDate(mysqlDatetime: string | null, language: string): string {
   if (!mysqlDatetime) {
     return "";

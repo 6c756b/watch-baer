@@ -1,9 +1,9 @@
 <?php
 
-namespace TraktOr\Db;
+namespace WatchBaer\Db;
 
 use PDO;
-use TraktOr\Support\Config;
+use WatchBaer\Support\Config;
 
 final class Database
 {

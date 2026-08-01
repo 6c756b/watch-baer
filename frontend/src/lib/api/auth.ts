@@ -14,9 +14,8 @@ export async function login(password: string): Promise<void> {
     // The login itself already succeeded (the server accepted the password and set the
     // session cookie) -- a failure here is just the follow-up session-details fetch
     // (network blip), not a login failure. Set what's already known to be true so the
-    // caller doesn't misreport this as "wrong password"; traktConnected corrects itself
-    // on the next fetchSession() call (e.g. after the app's initial settings load).
-    session.set({ checked: true, authenticated: true, traktConnected: false });
+    // caller doesn't misreport this as "wrong password".
+    session.set({ checked: true, authenticated: true });
   }
 }
 
@@ -28,6 +27,6 @@ export async function logout(): Promise<void> {
     // user's intent is unambiguous, and leaving the UI stuck in an "authenticated" state
     // after a failed logout click would be worse than a spurious extra server round trip
     // on their next action.
-    session.set({ checked: true, authenticated: false, traktConnected: false });
+    session.set({ checked: true, authenticated: false });
   }
 }

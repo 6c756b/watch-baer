@@ -4,7 +4,7 @@ export type SearchResultType = "show" | "movie";
 
 export type SearchResult = {
   type: SearchResultType;
-  traktId: number;
+  id: number;
   title: string;
   year: number | null;
   overview: string | null;
@@ -14,7 +14,7 @@ export type SearchResult = {
   onWatchlist: boolean;
 };
 
-export function searchTrakt(query: string): Promise<SearchResult[]> {
+export function searchTmdb(query: string): Promise<SearchResult[]> {
   return api.get<SearchResult[]>(`/search?q=${encodeURIComponent(query)}`);
 }
 

@@ -11,7 +11,7 @@
 
   let { result }: { result: SearchResult } = $props();
 
-  const href = $derived(`/${result.type === "show" ? "show" : "movie"}/${result.traktId}`);
+  const href = $derived(`/${result.type === "show" ? "show" : "movie"}/${result.id}`);
 
   let addPending = $state(false);
   let justAddedToWatchlist = $state(false);
@@ -25,7 +25,7 @@
   async function handleAddToWatchlist() {
     addPending = true;
     try {
-      await addToWatchlist(result.type, result.traktId);
+      await addToWatchlist(result.type, result.id);
       justAddedToWatchlist = true;
       toasts.push($t("watchlist.addSuccess"), "success");
     } catch (e) {
@@ -41,7 +41,7 @@
   async function handleMarkMovieWatched() {
     watchPending = true;
     try {
-      await markMovieWatched(result.traktId);
+      await markMovieWatched(result.id);
       justWatched = true;
       toasts.push($t("continueWatching.markWatchedSuccess"), "success");
     } catch (e) {
@@ -54,7 +54,7 @@
   async function handleAddShowToLibrary() {
     libraryPending = true;
     try {
-      await addShowToLibrary(result.traktId);
+      await addShowToLibrary(result.id);
       justAddedToLibrary = true;
       toasts.push($t("search.addToLibrarySuccess"), "success");
     } catch (e) {

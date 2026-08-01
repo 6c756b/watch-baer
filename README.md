@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="frontend/public/logo.svg" alt="TraktOr" width="260" />
+  <img src="frontend/public/logo.png" alt="[watch]Bär" width="260" />
 
-  <p><strong>A lightweight, self-hosted companion for your Trakt.tv library.</strong></p>
+  <p><strong>A lightweight, self-hosted tracker for your shows and movies.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.5.0-166534" alt="Version 0.5.0" />
+    <img src="https://img.shields.io/badge/version-0.6.0-166534" alt="Version 0.6.0" />
     <img src="https://img.shields.io/badge/license-MIT-166534" alt="MIT License" />
     <img src="https://img.shields.io/badge/i18n-EN%20%7C%20DE-166534" alt="Available in English and German" />
   </p>
@@ -19,30 +19,36 @@
 
 ## Why
 
-Trakt.tv's own web UI is cluttered and slow to get a straight answer out of: *what should I watch next?* TraktOr is a small, self-hosted frontend on top of your existing Trakt account that answers exactly that question. A Continue Watching queue, a searchable library, and nothing else you didn't ask for.
+[watch]Bär started as a self-hosted companion to Trakt.tv, built around one question: *what should I watch next?* When Trakt moved API access behind a paid VIP tier, [TMDB](https://www.themoviedb.org/) took over as the sole data source instead — watched status, ratings, watchlist and collection already lived purely in the app's own database by then, so nothing else had to change. A Continue Watching queue, a searchable library, and nothing else you didn't ask for.
 
 ## Features
 
 - **Continue Watching** — next episode per show, sorted by newest or longest waiting, one click (with
   confirmation) to mark it (and any earlier gaps in that season) as watched
 - **Library** — search and filter your shows and movies by genre, status, year and rating
-- **Watchlist** — tracks Trakt's watchlist independently from watch history, with the same
+- **Watchlist** — a local watchlist tracked independently from watch history, with the same
   search/filter/sort tools as Library and one-click add/remove (with confirmation)
-- **Search & Discover** — find any show or movie on trakt.tv, even ones brand new to your account, and
-  either add it to the watchlist or start watching right away; an empty search shows Recommended,
-  Trending and Popular tabs, and every show/movie detail page has a "similar titles" section
+- **Search & Discover** — find any show or movie on TMDB, even ones brand new to your library, and
+  either add it to the watchlist or start watching right away; an empty search shows Recommended
+  (seeded from your own top-rated titles), Trending and Popular tabs, and every show/movie detail
+  page has a "similar titles" section
 - **Cast & filmography** — every show/movie detail page shows its main cast with photos; click through
   to an actor's page for their bio and a filmography grid linking back into the app
-- **Collection** — mark movies and individual show seasons as owned, synced to Trakt's native Collection
-  feature; a badge on Library/Watchlist cards turns orange once you've caught up on watching but a
-  newer season isn't in your collection yet
-- **Private notes** — a short note per movie/show, visible only to you and never synced to Trakt (Trakt's
-  own Notes feature is VIP-only)
+- **Where to watch** — streaming/rent/buy availability (flatrate, rent, buy) for your region, via a
+  "⋮" menu entry on every show/movie detail page
+- **TMDB rating, keywords and franchise collections** — TMDB's own user rating, its keyword tags, and
+  (for movies) a "part of X Collection" section linking the rest of the franchise
+- **IMDb & TMDB links** — one click from the "⋮" menu to open the title on IMDb or TMDB
+- **Collection** — mark movies and individual show seasons as owned, stored locally; a badge on
+  Library/Watchlist cards turns orange once you've caught up on watching but a newer season isn't in
+  your collection yet
+- **Private notes** — a short note per movie/show, visible only to you
 - **Cancel a show** — drop it from Continue Watching without touching watch history, one click to
   resume tracking later
-- **Ratings** — rate shows and movies, synced straight to Trakt
-- **Automatic sync** — connects via Trakt OAuth, syncs nightly through a self-gating cron job that's safe
-  to run on a single shared-hosting cron slot, plus a manual "sync now"
+- **Ratings** — rate shows and movies, stored locally and used to seed the Recommended tab
+- **Automatic sync** — a nightly, self-gating cron job refreshes cached TMDB metadata (posters,
+  translations, episode info) for everything in your library, safe to run on a single shared-hosting
+  cron slot, plus a manual "sync now"
 - **Multi-language UI** — English and German out of the box; new languages are just a new file under
   `frontend/src/lib/i18n/locales/`, auto-discovered, no code changes needed
 - **Light/dark mode** — follows your OS by default, with a manual override that's saved to your account
@@ -65,7 +71,7 @@ Trakt.tv's own web UI is cluttered and slow to get a straight answer out of: *wh
 | Frontend  | [Svelte 5](https://svelte.dev) + TypeScript, [Vite](https://vite.dev), no SvelteKit (static SPA build) |
 | Backend   | Plain PHP 8.1+, no framework, no Composer — a tiny router + PSR-4-style autoloader |
 | Database  | MySQL 8 (or MariaDB with JSON column support)                      |
-| Data      | [Trakt.tv API](https://trakt.docs.apiary.io/) (source of truth) + [TMDB API](https://developer.themoviedb.org/) (localized titles/artwork) |
+| Data      | [TMDB API](https://developer.themoviedb.org/) (sole metadata source); watched status, ratings, watchlist and collection are stored purely locally |
 
 ## Getting Started
 
@@ -74,18 +80,17 @@ Trakt.tv's own web UI is cluttered and slow to get a straight answer out of: *wh
 - PHP 8.1+ with the `pdo_mysql` and `curl` extensions
 - MySQL 8 (or compatible)
 - Node.js 20+
-- A [Trakt.tv API app](https://trakt.tv/oauth/applications) (client ID + secret)
-- A [TMDB API key](https://www.themoviedb.org/settings/api) (v3 auth)
+- A [TMDB API key](https://www.themoviedb.org/settings/api) (v3 auth) — free, no OAuth, no approval wait
 
 ### Local setup
 
 ```bash
-git clone https://github.com/6c756b/traktOr.git
-cd traktOr
+git clone https://github.com/6c756b/watch-baer.git
+cd watch-baer
 
 # Backend config
 cp backend/config/config.example.php backend/config/config.php
-# fill in db credentials, trakt client_id/secret, tmdb api_key, app.password_hash
+# fill in db credentials, tmdb api_key, app.password_hash
 # (generate a password hash with: php -r "echo password_hash('yourpassword', PASSWORD_BCRYPT), PHP_EOL;")
 
 # Database schema -- fresh/empty database: import ONE file, backend/migrations/install_all.sql
@@ -102,6 +107,12 @@ mysql -u root -p your_database < backend/migrations/004_watchlist.sql
 mysql -u root -p your_database < backend/migrations/005_season_structure.sql
 mysql -u root -p your_database < backend/migrations/006_collection.sql
 mysql -u root -p your_database < backend/migrations/007_notes.sql
+mysql -u root -p your_database < backend/migrations/008_tmdb_backfill.sql
+mysql -u root -p your_database < backend/migrations/009_drop_trakt.sql
+# Only if upgrading from a pre-0.6 install that had real Trakt-synced watch history:
+php backend/migrations/009b_backfill_episode_watches.php
+mysql -u root -p your_database < backend/migrations/010_season_overviews.sql
+mysql -u root -p your_database < backend/migrations/011_tmdb_extras.sql
 
 # Frontend dependencies
 cd frontend && npm install && cd ..
@@ -110,7 +121,7 @@ cd frontend && npm install && cd ..
 ./dev/start.sh
 ```
 
-Open `http://localhost:5173`, log in with the password you hashed above, then connect your Trakt account from Settings.
+Open `http://localhost:5173` and log in with the password you hashed above.
 
 ### Deploying
 
@@ -124,7 +135,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and what's planned next.
 
 ## Getting Help
 
-This is a personal project built for a single-user setup — there's no support channel beyond [GitHub Issues](https://github.com/6c756b/traktOr/issues). Bug reports and feature suggestions are welcome there.
+This is a personal project built for a single-user setup — there's no support channel beyond [GitHub Issues](https://github.com/6c756b/watch-baer/issues). Bug reports and feature suggestions are welcome there.
 
 ## Contributing
 

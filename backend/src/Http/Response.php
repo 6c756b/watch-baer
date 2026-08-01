@@ -1,6 +1,6 @@
 <?php
 
-namespace TraktOr\Http;
+namespace WatchBaer\Http;
 
 final class Response
 {

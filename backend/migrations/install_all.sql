@@ -253,3 +253,144 @@ CREATE TABLE notes (
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (item_type, trakt_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------------
+-- 008_tmdb_backfill.sql
+-- ---------------------------------------------------------------------------
+
+-- First step of dropping Trakt as a dependency (see 009_drop_trakt.sql for the destructive
+-- half). Trakt now requires a paid VIP subscription just to register a new OAuth app, and
+-- this app's own registration disappeared -- TMDB (flat API key, no OAuth, no per-account
+-- connection limit) becomes the sole metadata source going forward.
+--
+-- On a fresh install (this file), shows/movies are empty, so the backfill UPDATEs below are
+-- no-ops -- this migration only matters when applied to an existing database with real data.
+ALTER TABLE shows ADD COLUMN tmdb_id INT UNSIGNED NULL AFTER trakt_id;
+ALTER TABLE movies ADD COLUMN tmdb_id INT UNSIGNED NULL AFTER trakt_id;
+
+UPDATE shows SET tmdb_id = JSON_EXTRACT(raw_json, '$.ids.tmdb') WHERE tmdb_id IS NULL;
+UPDATE movies SET tmdb_id = JSON_EXTRACT(raw_json, '$.ids.tmdb') WHERE tmdb_id IS NULL;
+
+CREATE TABLE episode_watches (
+    show_tmdb_id INT UNSIGNED NOT NULL,
+    season_number SMALLINT UNSIGNED NOT NULL,
+    episode_number SMALLINT UNSIGNED NOT NULL,
+    watched_at DATETIME NOT NULL,
+    PRIMARY KEY (show_tmdb_id, season_number, episode_number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ---------------------------------------------------------------------------
+-- 009_drop_trakt.sql
+-- ---------------------------------------------------------------------------
+
+-- Second, destructive half of dropping Trakt. Renames every trakt_id-family column to its
+-- tmdb_id equivalent and drops Trakt-account-only tables (trakt_tokens, lists/list_items --
+-- the Lists feature was a passive read-only mirror of Trakt's personal lists with no creation
+-- UI in this app, dropped rather than rebuilt). On a fresh install everything below operates
+-- on empty tables; the remap UPDATEs only matter when applied to an existing database.
+ALTER TABLE show_progress DROP FOREIGN KEY fk_show_progress_show;
+
+ALTER TABLE show_progress DROP PRIMARY KEY;
+ALTER TABLE ratings DROP PRIMARY KEY;
+ALTER TABLE notes DROP PRIMARY KEY;
+ALTER TABLE watchlist_items DROP PRIMARY KEY;
+ALTER TABLE collection_items DROP PRIMARY KEY;
+
+UPDATE show_progress sp
+    JOIN shows s ON s.trakt_id = sp.trakt_show_id
+    SET sp.trakt_show_id = s.tmdb_id;
+
+UPDATE ratings r JOIN shows s ON r.item_type = 'show' AND s.trakt_id = r.trakt_id
+    SET r.trakt_id = s.tmdb_id;
+UPDATE ratings r JOIN movies m ON r.item_type = 'movie' AND m.trakt_id = r.trakt_id
+    SET r.trakt_id = m.tmdb_id;
+
+UPDATE notes n JOIN shows s ON n.item_type = 'show' AND s.trakt_id = n.trakt_id
+    SET n.trakt_id = s.tmdb_id;
+UPDATE notes n JOIN movies m ON n.item_type = 'movie' AND m.trakt_id = n.trakt_id
+    SET n.trakt_id = m.tmdb_id;
+
+UPDATE watchlist_items w JOIN shows s ON w.item_type = 'show' AND s.trakt_id = w.item_trakt_id
+    SET w.item_trakt_id = s.tmdb_id;
+UPDATE watchlist_items w JOIN movies m ON w.item_type = 'movie' AND m.trakt_id = w.item_trakt_id
+    SET w.item_trakt_id = m.tmdb_id;
+
+UPDATE collection_items c JOIN shows s ON c.item_type = 'show' AND s.trakt_id = c.item_trakt_id
+    SET c.item_trakt_id = s.tmdb_id;
+UPDATE collection_items c JOIN movies m ON c.item_type = 'movie' AND m.trakt_id = c.item_trakt_id
+    SET c.item_trakt_id = m.tmdb_id;
+
+ALTER TABLE shows DROP PRIMARY KEY, ADD PRIMARY KEY (tmdb_id);
+ALTER TABLE shows MODIFY COLUMN tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE shows DROP COLUMN trakt_id;
+
+ALTER TABLE movies DROP PRIMARY KEY, ADD PRIMARY KEY (tmdb_id);
+ALTER TABLE movies MODIFY COLUMN tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE movies DROP COLUMN trakt_id;
+
+ALTER TABLE show_progress CHANGE COLUMN trakt_show_id show_tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE show_progress ADD PRIMARY KEY (show_tmdb_id);
+ALTER TABLE show_progress
+    ADD CONSTRAINT fk_show_progress_show FOREIGN KEY (show_tmdb_id) REFERENCES shows (tmdb_id) ON DELETE CASCADE;
+
+ALTER TABLE ratings CHANGE COLUMN trakt_id tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE ratings ADD PRIMARY KEY (item_type, tmdb_id);
+
+ALTER TABLE notes CHANGE COLUMN trakt_id tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE notes ADD PRIMARY KEY (item_type, tmdb_id);
+
+ALTER TABLE watchlist_items CHANGE COLUMN item_trakt_id item_tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE watchlist_items ADD PRIMARY KEY (item_type, item_tmdb_id);
+
+ALTER TABLE collection_items CHANGE COLUMN item_trakt_id item_tmdb_id INT UNSIGNED NOT NULL;
+ALTER TABLE collection_items ADD PRIMARY KEY (item_type, item_tmdb_id, season_number);
+
+ALTER TABLE episode_watches
+    ADD CONSTRAINT fk_episode_watches_show FOREIGN KEY (show_tmdb_id) REFERENCES shows (tmdb_id) ON DELETE CASCADE;
+
+DROP TABLE list_items;
+DROP TABLE lists;
+DROP TABLE trakt_tokens;
+
+UPDATE sync_state SET status = 'idle', last_error = NULL, last_warning = NULL WHERE resource = 'full';
+
+UPDATE shows SET season_structure = NULL;
+
+-- ---------------------------------------------------------------------------
+-- 010_season_overviews.sql
+-- ---------------------------------------------------------------------------
+
+-- Season overview (description) cache, analogous to episode_translations but one level
+-- shallower (no per-episode dimension) -- TMDB's /tv/{id}/season/{n} endpoint returns a
+-- localized `overview` per season alongside the episode list SyncService::buildSeasonStructure()
+-- already fetches; that call previously discarded it. Fetched/cached per UI language the same
+-- way episode titles are (see SyncService::resolveSeasonOverviews()) -- overviews set at/near a
+-- season's premiere practically never change afterward, so there's no invalidation here either.
+-- Structure: {"de": {"1": "overview text", "2": "..."}, "en": {...}} (language -> season -> overview).
+ALTER TABLE shows ADD COLUMN season_overviews JSON NULL AFTER season_structure;
+
+-- ---------------------------------------------------------------------------
+-- 011_tmdb_extras.sql
+-- ---------------------------------------------------------------------------
+
+-- TMDB extras: IMDb deep link, TMDB's own rating, and franchise ("collection") grouping.
+-- imdb_id/vote_average/vote_count/belongs_to_collection are already present in every
+-- getShowDetails()/getMovieDetails() payload (previously discarded into raw_json only) --
+-- except show imdb_id, which needs external_ids appended, see TmdbClient::getShowDetails().
+-- Watch providers and keywords are NOT stored here -- fetched live per detail-page-view (see
+-- SyncService::watchProvidersFor()/keywordsFor()), same reasoning as relatedShows()/castFor():
+-- cheap per-view data that goes stale quickly (watch providers) or is low-value to cache
+-- (keywords).
+ALTER TABLE shows
+    ADD COLUMN imdb_id VARCHAR(20) NULL AFTER certification,
+    ADD COLUMN vote_average DECIMAL(5,3) UNSIGNED NULL AFTER imdb_id,
+    ADD COLUMN vote_count INT UNSIGNED NULL AFTER vote_average;
+
+ALTER TABLE movies
+    ADD COLUMN imdb_id VARCHAR(20) NULL AFTER certification,
+    ADD COLUMN vote_average DECIMAL(5,3) UNSIGNED NULL AFTER imdb_id,
+    ADD COLUMN vote_count INT UNSIGNED NULL AFTER vote_average,
+    -- Compact franchise info only (id/name/poster/backdrop) -- NOT the member list, which comes
+    -- live via GET /collections/:id (SyncService::collectionFor()). "tmdb_collection", not
+    -- "collection", to avoid colliding with the unrelated local collection_items table.
+    ADD COLUMN tmdb_collection JSON NULL AFTER vote_count;

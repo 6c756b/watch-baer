@@ -1,6 +1,6 @@
 <?php
 
-namespace TraktOr\Support;
+namespace WatchBaer\Support;
 
 /** Single source of truth for the app version -- the VERSION file at the repo root
  *  (three levels up from here, both in the local repo and in a deployed api/ folder,

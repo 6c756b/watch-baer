@@ -1,8 +1,8 @@
 <?php
 
-namespace TraktOr\Db\Repositories;
+namespace WatchBaer\Db\Repositories;
 
-use TraktOr\Db\Database;
+use WatchBaer\Db\Database;
 
 final class SyncStateRepository
 {

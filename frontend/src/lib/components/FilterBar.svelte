@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { LibraryFilters, TraktList } from "../api/library";
+  import type { LibraryFilters } from "../api/library";
   import { translateGenre } from "../utils/genres";
   import { language } from "../stores/settings";
   import { t } from "../i18n";
@@ -7,13 +7,11 @@
   let {
     filters = $bindable(),
     genreOptions,
-    lists,
     showStatusToggle,
     sortOptions,
   }: {
     filters: LibraryFilters;
     genreOptions: string[];
-    lists: TraktList[];
     showStatusToggle: boolean;
     sortOptions: { value: string; label: string }[];
   } = $props();
@@ -136,22 +134,6 @@
         {/each}
       </select>
     </label>
-
-    {#if lists.length > 0}
-      <label class="row gap-xs text-muted text-sm">
-        {$t("filter.list")}
-        <select
-          class="input"
-          value={filters.listId ?? ""}
-          onchange={(e) => (filters.listId = e.currentTarget.value ? Number(e.currentTarget.value) : undefined)}
-        >
-          <option value="">{$t("filter.all")}</option>
-          {#each lists as list}
-            <option value={list.id}>{list.name}</option>
-          {/each}
-        </select>
-      </label>
-    {/if}
 
     <label class="row gap-xs text-muted text-sm">
       <input

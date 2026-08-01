@@ -1,7 +1,7 @@
 import { api } from "./client";
 
 export type EpisodeShape = { number: number; title: string | null };
-export type SeasonShape = { number: number; year: number | null; episodes: EpisodeShape[] };
+export type SeasonShape = { number: number; year: number | null; overview: string | null; episodes: EpisodeShape[] };
 
 export type EpisodeProgress = { number: number; completed: boolean; lastWatchedAt: string | null };
 export type SeasonProgress = { number: number; aired: number; completed: number; episodes: EpisodeProgress[] };

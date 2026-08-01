@@ -5,7 +5,8 @@
  *    French) -- the filename without ".ts" automatically becomes the language code,
  *    matching frontend/src/lib/i18n/locales/.
  * 2. Translate whichever values you want (the text to the right of the ":"). Do NOT
- *    change the keys (left side) -- they're Trakt's genre slugs.
+ *    change the keys (left side) -- they're slugified versions of TMDB's own genre names
+ *    (backend/src/Tmdb/TmdbClient.php's TV_GENRES/MOVIE_GENRES), not Trakt's.
  * 3. Incomplete is fine, and so is skipping this file entirely: any slug missing from
  *    the table automatically falls back to a title-cased, dash-to-space version of the
  *    slug itself (see translateGenre() in ../../index.ts) -- often readable enough on
@@ -15,43 +16,30 @@
  */
 export default {
   action: "Action",
+  "action-adventure": "Action & Adventure",
   adventure: "Adventure",
   animation: "Animation",
-  anime: "Anime",
   comedy: "Comedy",
   crime: "Crime",
   documentary: "Documentary",
   drama: "Drama",
-  eastern: "Eastern",
   family: "Family",
   fantasy: "Fantasy",
-  "film-noir": "Film-Noir",
-  food: "Food",
-  "game-show": "Game Show",
   history: "History",
-  holiday: "Holiday",
   horror: "Horror",
-  indie: "Indie",
-  "mini-series": "Mini Series",
+  kids: "Kids",
   music: "Music",
-  musical: "Musical",
   mystery: "Mystery",
   news: "News",
-  none: "No Genre",
-  reality: "Reality TV",
-  "road-movie": "Road Movie",
+  reality: "Reality",
   romance: "Romance",
+  "sci-fi-fantasy": "Sci-Fi & Fantasy",
   "science-fiction": "Science Fiction",
-  short: "Short",
   soap: "Soap",
-  "special-interest": "Special Interest",
-  sport: "Sport",
-  "sporting-event": "Sporting Event",
-  superhero: "Superhero",
-  suspense: "Suspense",
-  "talk-show": "Talk Show",
+  talk: "Talk",
   thriller: "Thriller",
-  travel: "Travel",
+  "tv-movie": "TV Movie",
   war: "War",
+  "war-politics": "War & Politics",
   western: "Western",
 };

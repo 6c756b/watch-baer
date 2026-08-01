@@ -12,7 +12,6 @@ const ERROR_CODE_KEYS: Record<string, string> = {
   show_not_found: "errors.showNotFound",
   movie_not_found: "errors.movieNotFound",
   unsupported_language: "errors.unsupportedLanguage",
-  invalid_oauth_state: "errors.invalidOauthState",
   not_found: "errors.notFound",
   server_error: "errors.generic",
 };

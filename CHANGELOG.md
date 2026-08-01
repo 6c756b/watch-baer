@@ -5,7 +5,82 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-08-01
+
+### Added
+
+- **Where to watch** — streaming/rent/buy availability (TMDB's watch-provider data, region-locked
+  to Germany) on every show/movie detail page, opened from the "⋮" menu; includes the required
+  JustWatch attribution link
+- **TMDB rating** — TMDB's own user rating (average + vote count) shown prominently next to the
+  title, in gold
+- **Keywords** — TMDB's keyword tags shown as badges on show/movie detail pages
+- **Franchise collections** — movie detail pages show a "Part of X Collection" section linking the
+  rest of the series, for movies that are part of one
+- **IMDb link** — a second "⋮" menu entry next to "Open on TMDB", for titles TMDB has an IMDb ID for
+- **Season overview** — each season's TMDB description is now shown in the episode list when
+  expanded, cached per UI language the same way episode titles already were
+
+### Changed
+
+- **Breaking: Trakt.tv removed entirely, TMDB is now the sole data source.** Trakt now requires a
+  paid VIP subscription just to register a new OAuth app, and both of this project's own Trakt app
+  registrations (local + production) were lost during a Trakt site migration and couldn't be
+  recovered without paying — so the dependency is gone instead. TMDB (flat API key, no OAuth, no
+  per-account connection limit) now provides all metadata (search, trending, popular, similar,
+  cast, person details). Watched status, ratings, watchlist and collection are now purely local
+  state in the app's own database — no more external account sync.
+- Every `trakt_id`-family database column (`shows`, `movies`, `show_progress`, `ratings`, `notes`,
+  `watchlist_items`, `collection_items`) renamed to its `tmdb_id` equivalent; existing rows were
+  remapped from Trakt IDs to TMDB IDs using the already-cached raw API payload, not re-fetched.
+- "Recommended" now approximates personalization (which Trakt derived from account watch history)
+  by seeding TMDB's item-similarity recommendations from your own highest-rated shows/movies,
+  falling back to Trending/Popular when there aren't enough ratings yet.
+- Settings' "Sync now" no longer requires a Trakt connection and no longer pulls account history —
+  it refreshes cached TMDB metadata (posters, translations, episode info) for everything already in
+  your library.
+- **Rebrand: "[trakt]Or" is now "[watch]Bär".** With Trakt.tv gone, the tractor pun ("Trakt" +
+  "Traktor") no longer made sense — the app is now named after its mascot instead: a raccoon
+  ("Waschbär"), punning on English "watch". Renamed throughout: the logo/favicon (new raccoon
+  mark, replacing the tractor-tire wordmark), the app title, the login/loading screens' copy and
+  animated loading icon (previously a spinning tractor, now a rummaging raccoon), and every
+  tractor/farm-themed UI string (loading states, empty states, session hints) in both English and
+  German. The PHP backend's internal namespace was renamed from `TraktOr\` to `WatchBaer\` for
+  consistency (no functional change, purely an internal identifier).
+- The project moved to a new GitHub repository, [6c756b/watch-baer](https://github.com/6c756b/watch-baer),
+  matching the rebrand; all in-app and README links were updated accordingly.
+- The German genre translation table was rebuilt to match TMDB's actual genre list — it still had
+  Trakt's genre taxonomy, which doesn't match TMDB's at all, so several genres (e.g. "Action &
+  Adventure") had no translation and fell back to an ugly capitalized-slug rendering
+- Loading and empty states across the app use static raccoon illustrations instead of an animated
+  inline SVG; the header now shows a standalone wordmark
+- Actor birthdays are now formatted per the selected UI language instead of showing TMDB's raw
+  ISO date
+
+### Removed
+
+- Trakt OAuth connection flow and the "Trakt Connection" card in Settings.
+- Lists feature (`GET /lists`, the Library/Watchlist list filter) — it only ever mirrored Trakt's
+  own personal lists read-only, with no way to create or manage a list from within TraktOr itself.
+
+### Fixed
+
+- Movie detail pages had no "Open on TMDB" link at all in the "⋮" menu (show pages did) — added,
+  alongside the new IMDb link
+- Titles not yet synced to the local library (e.g. added straight from the Watchlist without a
+  full sync) generated broken genre slugs whenever the UI language wasn't English — TMDB's
+  localized genre name (e.g. German "Komödie") was being slugified directly, and any non-ASCII
+  character got mangled into a stray hyphen, producing unmatchable slugs like "kom-die"
+- A full sync (manual "Sync now" or the nightly cron job) could exceed PHP's default 30-second
+  execution-time limit and die mid-batch on a larger library
+
+### Known limitation
+
+- Per-episode watch history was never stored locally before this release (the previous "Watched"
+  view asked Trakt live on every page load). It's been reconstructed on upgrade from each show's
+  last-known aggregate progress, assuming linear watching from season 1 episode 1 up to the last
+  watched episode — this matches how TraktOr's own "mark watched" cascade has always worked, but
+  shows watched out of order via another Trakt client may show minor gaps afterward.
 
 ## [0.5.0] - 2026-07-26
 

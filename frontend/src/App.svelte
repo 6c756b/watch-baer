@@ -3,7 +3,7 @@
   import { currentPath, link, matchPath, navigate } from "./lib/router";
   import { session } from "./lib/stores/session";
   import { fetchSession } from "./lib/api/auth";
-  import { language, availableLanguages, theme, effectiveTheme } from "./lib/stores/settings";
+  import { language, availableLanguages, theme } from "./lib/stores/settings";
   import { fetchSettings } from "./lib/api/settings";
   import { t } from "./lib/i18n";
   import ContinueWatching from "./routes/ContinueWatching.svelte";
@@ -75,11 +75,7 @@
   {#if $currentPath !== "/login"}
     <nav class="row space-between container">
       <a href="/" use:link class="logo-link">
-        <img
-          class="logo"
-          src="{import.meta.env.BASE_URL}{$effectiveTheme === 'dark' ? 'logo-dark.svg' : 'logo.svg'}"
-          alt="[trakt]Or"
-        />
+        <img class="logo" src="{import.meta.env.BASE_URL}logo-wordmark.png" alt="[watch]Bär" />
       </a>
       <div class="row gap-m nav-links">
         {#each navItems as item}
@@ -159,6 +155,19 @@
     height: 64px;
     width: auto;
     display: block;
+  }
+
+  /* Wordmark is drawn in dark teal/near-black, invisible on a dark surface --
+     invert() flips lightness and hue-rotate(180deg) rotates the hue back so the
+     brand colors stay roughly intact instead of turning into their complements. */
+  @media (prefers-color-scheme: dark) {
+    .logo {
+      filter: invert(1) hue-rotate(180deg);
+    }
+  }
+
+  :root[data-theme="dark"] .logo {
+    filter: invert(1) hue-rotate(180deg);
   }
 
   nav a {

@@ -2,8 +2,10 @@
   import { fetchPerson, fetchPersonCredits, type PersonDetail } from "../lib/api/people";
   import type { SearchResult } from "../lib/api/search";
   import { apiErrorMessage } from "../lib/api/errors";
+  import { formatAirDate } from "../lib/utils/time";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import { language } from "../lib/stores/settings";
   import { t } from "../lib/i18n";
 
   let { id }: { id: string } = $props();
@@ -54,7 +56,7 @@
         <h1 class="m-0">{person.name}</h1>
         {#if person.birthday || person.birthplace}
           <p class="text-muted m-0">
-            {person.birthday ?? ""}{person.birthday && person.birthplace ? " · " : ""}{person.birthplace ?? ""}
+            {person.birthday ? formatAirDate(person.birthday, $language) : ""}{person.birthday && person.birthplace ? " · " : ""}{person.birthplace ?? ""}
           </p>
         {/if}
         {#if person.biography}
@@ -69,7 +71,7 @@
       <div class="stack gap-s">
         <h2 class="m-0 card-subtitle">{$t("person.filmographyHeading")}</h2>
         <div class="grid">
-          {#each credits as result (`${result.type}-${result.traktId}`)}
+          {#each credits as result (`${result.type}-${result.id}`)}
             <SearchResultCard {result} />
           {/each}
         </div>

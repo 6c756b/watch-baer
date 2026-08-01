@@ -1,6 +1,6 @@
 <?php
 
-namespace TraktOr\Http;
+namespace WatchBaer\Http;
 
 final class Request
 {
@@ -14,7 +14,7 @@ final class Request
         $this->method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
         $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
         // Segment-based instead of anchor-based: works regardless of whether the app
-        // sits at the domain root or in a subfolder (e.g. /traktor/api/... instead of
+        // sits at the domain root or in a subfolder (e.g. /watchbaer/api/... instead of
         // just /api/...), without needing to know the deploy path here.
         $uri = preg_replace('#^.*?/api(?=/|$)#', '', $uri) ?: '/';
         $this->path = rtrim($uri, '/') ?: '/';

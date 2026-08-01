@@ -212,6 +212,21 @@
         {#if expanded === season.number}
           {@const seasonFullyWatched = sp !== "loading" && sp !== "unavailable" && sp.aired > 0 && sp.completed === sp.aired}
           <div class="stack gap-xs episode-rows">
+            {#if season.overview}
+              <p class="text-muted text-sm season-overview">{season.overview}</p>
+            {/if}
+            {#each season.episodes as episode (episode.number)}
+              {@const ep = sp !== "loading" && sp !== "unavailable" ? sp.episodes.find((e) => e.number === episode.number) : undefined}
+              <button
+                class="row gap-s episode-row"
+                disabled={pending === `ep-${season.number}-${episode.number}` || !ep}
+                onclick={() => ep && toggleEpisode(season.number, ep)}
+              >
+                <span class="check {ep?.completed ? 'checked' : ''}">{ep?.completed ? "✓" : ""}</span>
+                <span class="text-muted episode-number">{episode.number}.</span>
+                <span>{episode.title ?? $t("episodes.episodeFallback", { n: episode.number })}</span>
+              </button>
+            {/each}
             <div class="row gap-s wrap season-actions">
               {#if !seasonFullyWatched}
                 <button
@@ -238,18 +253,6 @@
                 {season.collected ? $t("episodes.uncollectSeason") : $t("episodes.collectSeason")}
               </button>
             </div>
-            {#each season.episodes as episode (episode.number)}
-              {@const ep = sp !== "loading" && sp !== "unavailable" ? sp.episodes.find((e) => e.number === episode.number) : undefined}
-              <button
-                class="row gap-s episode-row"
-                disabled={pending === `ep-${season.number}-${episode.number}` || !ep}
-                onclick={() => ep && toggleEpisode(season.number, ep)}
-              >
-                <span class="check {ep?.completed ? 'checked' : ''}">{ep?.completed ? "✓" : ""}</span>
-                <span class="text-muted episode-number">{episode.number}.</span>
-                <span>{episode.title ?? $t("episodes.episodeFallback", { n: episode.number })}</span>
-              </button>
-            {/each}
           </div>
         {/if}
       </div>

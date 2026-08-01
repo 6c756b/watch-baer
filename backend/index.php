@@ -4,22 +4,19 @@ declare(strict_types=1);
 
 require __DIR__ . '/bootstrap.php';
 
-use TraktOr\Auth\AppAuth;
-use TraktOr\Auth\TraktOAuth;
-use TraktOr\Db\Repositories\ListRepository;
-use TraktOr\Db\Repositories\MovieRepository;
-use TraktOr\Db\Repositories\NotesRepository;
-use TraktOr\Db\Repositories\SettingsRepository;
-use TraktOr\Db\Repositories\ShowRepository;
-use TraktOr\Db\Repositories\SyncStateRepository;
-use TraktOr\Http\Request;
-use TraktOr\Http\Router;
-use TraktOr\Http\Response;
-use TraktOr\Sync\SyncService;
-use TraktOr\Sync\ContinueWatchingBuilder;
-use TraktOr\Support\Languages;
-use TraktOr\Support\Version;
-use TraktOr\Trakt\TraktClient;
+use WatchBaer\Auth\AppAuth;
+use WatchBaer\Db\Repositories\MovieRepository;
+use WatchBaer\Db\Repositories\NotesRepository;
+use WatchBaer\Db\Repositories\SettingsRepository;
+use WatchBaer\Db\Repositories\ShowRepository;
+use WatchBaer\Db\Repositories\SyncStateRepository;
+use WatchBaer\Http\Request;
+use WatchBaer\Http\Router;
+use WatchBaer\Http\Response;
+use WatchBaer\Sync\SyncService;
+use WatchBaer\Sync\ContinueWatchingBuilder;
+use WatchBaer\Support\Languages;
+use WatchBaer\Support\Version;
 
 function parseLibraryFilters(Request $request): array
 {
@@ -40,9 +37,6 @@ function parseLibraryFilters(Request $request): array
     }
     if (isset($q['rating_min']) && $q['rating_min'] !== '') {
         $filters['rating_min'] = (int) $q['rating_min'];
-    }
-    if (isset($q['list_id']) && $q['list_id'] !== '') {
-        $filters['list_id'] = (int) $q['list_id'];
     }
     if (!empty($q['search'])) {
         $filters['search'] = $q['search'];
@@ -66,14 +60,10 @@ session_set_cookie_params([
 ]);
 session_start();
 
-$configFile = __DIR__ . '/config/config.php';
-$config = is_file($configFile) ? require $configFile : [];
-$frontendUrl = $config['app']['frontend_url'] ?? '';
-
 $router = new Router();
 
 $router->get('/ping', function () {
-    Response::json(['status' => 'ok', 'message' => 'Der Traktor läuft.', 'version' => Version::current()]);
+    Response::json(['status' => 'ok', 'message' => 'Der Waschbär ist wach.', 'version' => Version::current()]);
 });
 
 $router->post('/auth/login', function (Request $request) {
@@ -96,29 +86,7 @@ $router->post('/auth/logout', function () {
 $router->get('/auth/session', function () {
     Response::json([
         'authenticated' => AppAuth::isAuthenticated(),
-        'traktConnected' => AppAuth::isAuthenticated() && (new TraktClient())->isConnected(),
     ]);
-});
-
-$router->get('/auth/trakt/start', function () {
-    AppAuth::requireAuth();
-    Response::redirect(TraktOAuth::startUrl());
-});
-
-$router->get('/auth/trakt/callback', function (Request $request) use ($frontendUrl) {
-    $code = $request->query['code'] ?? '';
-    $state = $request->query['state'] ?? '';
-    try {
-        TraktOAuth::handleCallback($code, $state);
-    } catch (\Throwable $e) {
-        // This request is a browser redirect from trakt.tv, not an XHR through the JS api
-        // client -- falling through to the generic 500 handler would strand the user on a
-        // bare JSON error page with no way back into the app. Send them back to Settings
-        // instead, with an indicator the frontend turns into a translated error message.
-        error_log('Trakt OAuth callback failed: ' . $e->getMessage());
-        Response::redirect($frontendUrl . '/settings?trakt_error=1');
-    }
-    Response::redirect($frontendUrl . '/settings?connected=1');
 });
 
 $router->post('/sync/full', function () {
@@ -253,10 +221,8 @@ $router->delete('/rate/:itemType/:id', function (Request $request, array $params
     Response::noContent();
 });
 
-// Private local note -- pure local data, never touches Trakt (no TraktClient/SyncService
-// involved here, unlike every other mutating route in this file). An empty/whitespace note
-// deletes the row instead of storing an empty string, so "no note" and "cleared note" are
-// the same state.
+// Private local note. An empty/whitespace note deletes the row instead of storing an empty
+// string, so "no note" and "cleared note" are the same state.
 $router->post('/note', function (Request $request) {
     AppAuth::requireAuth();
     $body = $request->json();
@@ -410,7 +376,7 @@ $router->delete('/collection/season/:showId/:season', function (Request $request
 $router->get('/search', function (Request $request) {
     AppAuth::requireAuth();
     $query = trim($request->query['q'] ?? '');
-    Response::json($query === '' ? [] : (new SyncService())->searchTrakt($query));
+    Response::json($query === '' ? [] : (new SyncService())->searchTmdb($query));
 });
 
 $router->get('/recommendations/shows', function () {
@@ -453,6 +419,35 @@ $router->get('/movies/:id/cast', function (Request $request, array $params) {
     Response::json((new SyncService())->castFor('movie', (int) $params['id']));
 });
 
+$router->get('/shows/:id/watch-providers', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    Response::json((new SyncService())->watchProvidersFor('show', (int) $params['id']));
+});
+
+$router->get('/movies/:id/watch-providers', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    Response::json((new SyncService())->watchProvidersFor('movie', (int) $params['id']));
+});
+
+$router->get('/shows/:id/keywords', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    Response::json((new SyncService())->keywordsFor('show', (int) $params['id']));
+});
+
+$router->get('/movies/:id/keywords', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    Response::json((new SyncService())->keywordsFor('movie', (int) $params['id']));
+});
+
+$router->get('/collections/:id', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    $collection = (new SyncService())->collectionFor((int) $params['id']);
+    if (!$collection) {
+        Response::error(404, 'collection_not_found');
+    }
+    Response::json($collection);
+});
+
 $router->get('/people/:id', function (Request $request, array $params) {
     AppAuth::requireAuth();
     $person = (new SyncService())->personDetail((int) $params['id']);
@@ -476,16 +471,6 @@ $router->post('/watch/movie', function (Request $request) {
 
     (new SyncService())->markMovieWatched($movieId);
     Response::noContent();
-});
-
-$router->get('/lists', function () {
-    AppAuth::requireAuth();
-    Response::json((new ListRepository())->all());
-});
-
-$router->get('/trakt/user', function () {
-    AppAuth::requireAuth();
-    Response::json((new SyncService())->getUserProfile());
 });
 
 $router->get('/settings', function () {

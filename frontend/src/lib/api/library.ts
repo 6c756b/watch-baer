@@ -14,8 +14,10 @@ export type ShowListItem = {
   backdropUrl: string | null;
   airedEpisodes: number | null;
   certification: string | null;
+  imdbId: string | null;
+  voteAverage: number | null;
+  voteCount: number | null;
   rating: number | null;
-  tmdbId: number | null;
   onWatchlist: boolean;
   collectedSeasons: number[];
   note: string | null;
@@ -43,6 +45,10 @@ export type MovieListItem = {
   runtime: number | null;
   released: string | null;
   certification: string | null;
+  imdbId: string | null;
+  voteAverage: number | null;
+  voteCount: number | null;
+  tmdbCollection: { id: number; name: string; posterUrl: string | null; backdropUrl: string | null } | null;
   rating: number | null;
   watchedAt: string | null;
   onWatchlist: boolean;
@@ -57,15 +63,12 @@ export type LibraryFilters = {
   yearMin?: number;
   yearMax?: number;
   ratingMin?: number;
-  listId?: number;
   search?: string;
   sort?: string;
   dir?: "asc" | "desc" | "";
   watchlistOnly?: boolean;
   collectionOnly?: boolean;
 };
-
-export type TraktList = { id: number; name: string; slug: string };
 
 function toQuery(filters: LibraryFilters): string {
   const params = new URLSearchParams();
@@ -74,7 +77,6 @@ function toQuery(filters: LibraryFilters): string {
   if (filters.yearMin) params.set("year_min", String(filters.yearMin));
   if (filters.yearMax) params.set("year_max", String(filters.yearMax));
   if (filters.ratingMin) params.set("rating_min", String(filters.ratingMin));
-  if (filters.listId) params.set("list_id", String(filters.listId));
   if (filters.search) params.set("search", filters.search);
   if (filters.sort) params.set("sort", filters.sort);
   if (filters.dir) params.set("dir", filters.dir);
@@ -120,8 +122,4 @@ export function fetchGenres(type: "shows" | "movies", watchlistOnly = false, col
   return api.get<string[]>(
     `/genres?type=${type}${watchlistOnly ? "&watchlist=1" : ""}${collectionOnly ? "&collection=1" : ""}`
   );
-}
-
-export function fetchLists(): Promise<TraktList[]> {
-  return api.get<TraktList[]>("/lists");
 }

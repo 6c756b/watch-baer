@@ -1,11 +1,11 @@
 <?php
 
-namespace TraktOr\Cron;
+namespace WatchBaer\Cron;
 
 use DateTime;
 use DateTimeZone;
-use TraktOr\Db\Repositories\SyncStateRepository;
-use TraktOr\Sync\SyncService;
+use WatchBaer\Db\Repositories\SyncStateRepository;
+use WatchBaer\Sync\SyncService;
 
 /**
  * Syncs once per night instead of on every page load. The combination of the hour window

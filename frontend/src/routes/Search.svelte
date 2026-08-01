@@ -1,6 +1,6 @@
 <script lang="ts">
   import {
-    searchTrakt,
+    searchTmdb,
     fetchRecommendedShows,
     fetchRecommendedMovies,
     fetchTrendingShows,
@@ -81,7 +81,7 @@
     loading = true;
     error = "";
     try {
-      results = await searchTrakt(q.trim());
+      results = await searchTmdb(q.trim());
     } catch (e) {
       error = apiErrorMessage(e, "search.loadError", $t);
     } finally {
@@ -117,7 +117,7 @@
       <StateMessage variant="empty" text={$t("search.noResults", { query })} />
     {:else}
       <div class="grid">
-        {#each results as result (`${result.type}-${result.traktId}`)}
+        {#each results as result (`${result.type}-${result.id}`)}
           <SearchResultCard {result} />
         {/each}
       </div>
@@ -141,7 +141,7 @@
       <StateMessage variant="loading" text={$t("common.actionPending")} />
     {:else if tabResults && tabResults.length > 0}
       <div class="grid">
-        {#each tabResults as result (`${result.type}-${result.traktId}`)}
+        {#each tabResults as result (`${result.type}-${result.id}`)}
           <SearchResultCard {result} />
         {/each}
       </div>

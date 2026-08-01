@@ -1,13 +1,36 @@
 <?php
 
-namespace TraktOr\Tmdb;
+namespace WatchBaer\Tmdb;
 
-use TraktOr\Support\Config;
+use WatchBaer\Support\Config;
 
 final class TmdbClient
 {
     private const API_BASE = 'https://api.themoviedb.org/3';
     private const IMAGE_BASE = 'https://image.tmdb.org/t/p';
+
+    /** ISO 3166-1 country used to pick a single flat certification out of TMDB's
+     *  per-country content_ratings/release_dates structure, and reused as the region for
+     *  watch-provider availability (see getWatchProviders()) -- same single-region app. */
+    private const CERTIFICATION_COUNTRY = 'DE';
+
+    /** TMDB's genre id -> name lists (from /genre/tv/list, /genre/movie/list) -- fetched once
+     *  and hardcoded here rather than called live on every discover request, since TMDB's
+     *  genre lists have been stable for years and list-style endpoints (search/trending/
+     *  similar/recommendations) only return numeric genre_ids, not names. */
+    private const TV_GENRES = [
+        10759 => 'Action & Adventure', 16 => 'Animation', 35 => 'Comedy', 80 => 'Crime',
+        99 => 'Documentary', 18 => 'Drama', 10751 => 'Family', 10762 => 'Kids',
+        9648 => 'Mystery', 10763 => 'News', 10764 => 'Reality', 10765 => 'Sci-Fi & Fantasy',
+        10766 => 'Soap', 10767 => 'Talk', 10768 => 'War & Politics', 37 => 'Western',
+    ];
+    private const MOVIE_GENRES = [
+        28 => 'Action', 12 => 'Adventure', 16 => 'Animation', 35 => 'Comedy', 80 => 'Crime',
+        99 => 'Documentary', 18 => 'Drama', 10751 => 'Family', 14 => 'Fantasy', 36 => 'History',
+        27 => 'Horror', 10402 => 'Music', 9648 => 'Mystery', 10749 => 'Romance',
+        878 => 'Science Fiction', 10770 => 'TV Movie', 53 => 'Thriller', 10752 => 'War',
+        37 => 'Western',
+    ];
 
     private string $apiKey;
 
@@ -24,7 +47,7 @@ final class TmdbClient
     /**
      * Fetches poster/backdrop + localized title/description for the given TMDB locale
      * (e.g. 'de-DE'). If TMDB has no translation for a title, title/overview are an
-     * empty string -- the caller should then fall back to Trakt's English values.
+     * empty string -- the caller should then fall back to the original-language values.
      *
      * @param int[] $tmdbIds
      * @param 'tv'|'movie' $mediaType
@@ -36,22 +59,78 @@ final class TmdbClient
             return [];
         }
 
+        $titleField = $mediaType === 'tv' ? 'name' : 'title';
         $results = [];
         foreach (array_chunk(array_unique($tmdbIds), $concurrency) as $batch) {
-            $this->runBatch($batch, $mediaType, $locale, $results);
+            $urls = [];
+            foreach ($batch as $id) {
+                $urls[$id] = self::API_BASE . "/{$mediaType}/{$id}?" . $this->query(['language' => $locale]);
+            }
+            $this->runBatch($urls, $results, fn (array $data) => [
+                'poster_url' => self::imageUrl($data['poster_path'] ?? null, 'w500'),
+                'backdrop_url' => self::imageUrl($data['backdrop_path'] ?? null, 'w1280'),
+                'title' => trim($data[$titleField] ?? ''),
+                'overview' => trim($data['overview'] ?? ''),
+            ]);
         }
         return $results;
     }
 
     /**
      * Fetches localized episode titles for multiple seasons in one go (one request per
-     * season returns all episodes in it -- much more efficient than Trakt's translation
-     * endpoint, which would have to be queried per episode individually).
+     * season returns all episodes in it).
      *
      * @param int[] $seasonNumbers
      * @return array<int, array<int, string>> [season => [episode number => title]]
      */
     public function getManySeasonEpisodeTitles(int $tmdbId, array $seasonNumbers, string $locale, int $concurrency = 8): array
+    {
+        $seasons = $this->getManySeasons($tmdbId, $seasonNumbers, $locale, $concurrency);
+
+        $results = [];
+        foreach ($seasons as $number => $season) {
+            $titles = [];
+            foreach ($season['episodes'] ?? [] as $episode) {
+                $name = trim($episode['name'] ?? '');
+                if ($name !== '') {
+                    $titles[$episode['episode_number']] = $name;
+                }
+            }
+            if ($titles !== []) {
+                $results[$number] = $titles;
+            }
+        }
+        return $results;
+    }
+
+    /**
+     * Fetches localized season overviews (descriptions) for multiple seasons in one go.
+     *
+     * @param int[] $seasonNumbers
+     * @return array<int, string> [season number => overview]
+     */
+    public function getManySeasonOverviews(int $tmdbId, array $seasonNumbers, string $locale, int $concurrency = 8): array
+    {
+        $seasons = $this->getManySeasons($tmdbId, $seasonNumbers, $locale, $concurrency);
+
+        $results = [];
+        foreach ($seasons as $number => $season) {
+            $overview = trim($season['overview'] ?? '');
+            if ($overview !== '') {
+                $results[$number] = $overview;
+            }
+        }
+        return $results;
+    }
+
+    /**
+     * Fetches full season/episode structure (numbers, titles, air dates) for multiple
+     * seasons of a show in one batched pass.
+     *
+     * @param int[] $seasonNumbers
+     * @return array<int, array> [season number => TMDB season payload]
+     */
+    public function getManySeasons(int $tmdbId, array $seasonNumbers, string $locale, int $concurrency = 8): array
     {
         if (!$this->isConfigured() || $seasonNumbers === []) {
             return [];
@@ -59,71 +138,231 @@ final class TmdbClient
 
         $results = [];
         foreach (array_chunk(array_unique($seasonNumbers), $concurrency) as $batch) {
-            $this->runSeasonBatch($tmdbId, $batch, $locale, $results);
+            $urls = [];
+            foreach ($batch as $season) {
+                $urls[$season] = self::API_BASE . "/tv/{$tmdbId}/season/{$season}?" . $this->query(['language' => $locale]);
+            }
+            $this->runBatch($urls, $results, fn (array $data) => $data);
         }
         return $results;
     }
 
-    private function runBatch(array $ids, string $mediaType, string $locale, array &$results): void
+    public function searchShows(string $query, string $locale = 'en-US'): array
     {
-        $multi = curl_multi_init();
-        $handles = [];
-
-        foreach ($ids as $id) {
-            $url = self::API_BASE . "/{$mediaType}/{$id}?api_key=" . urlencode($this->apiKey) . '&language=' . urlencode($locale);
-            $ch = curl_init($url);
-            curl_setopt_array($ch, [
-                CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_USERAGENT => 'TraktOr/1.0',
-                CURLOPT_CONNECTTIMEOUT => 5,
-                CURLOPT_TIMEOUT => 20,
-            ]);
-            curl_multi_add_handle($multi, $ch);
-            $handles[$id] = $ch;
-        }
-
-        $running = null;
-        do {
-            curl_multi_exec($multi, $running);
-            if (curl_multi_select($multi) === -1) {
-                usleep(10_000);
-            }
-        } while ($running > 0);
-
-        $titleField = $mediaType === 'tv' ? 'name' : 'title';
-
-        foreach ($handles as $id => $ch) {
-            $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            if ($status >= 200 && $status < 300) {
-                $data = json_decode(curl_multi_getcontent($ch), true) ?? [];
-                $results[$id] = [
-                    'poster_url' => isset($data['poster_path']) ? self::IMAGE_BASE . '/w500' . $data['poster_path'] : null,
-                    'backdrop_url' => isset($data['backdrop_path']) ? self::IMAGE_BASE . '/w1280' . $data['backdrop_path'] : null,
-                    'title' => trim($data[$titleField] ?? ''),
-                    'overview' => trim($data['overview'] ?? ''),
-                ];
-            }
-            curl_multi_remove_handle($multi, $ch);
-        }
-        curl_multi_close($multi);
+        $data = $this->singleRequest('/search/tv', ['query' => $query, 'language' => $locale]);
+        return $data['results'] ?? [];
     }
 
-    private function runSeasonBatch(int $tmdbId, array $seasonNumbers, string $locale, array &$results): void
+    public function searchMovies(string $query, string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest('/search/movie', ['query' => $query, 'language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    public function getShowDetails(int $tmdbId, string $locale): ?array
+    {
+        $data = $this->singleRequest("/tv/{$tmdbId}", [
+            'language' => $locale,
+            'append_to_response' => 'content_ratings,external_ids',
+        ]);
+        if ($data === null) {
+            return null;
+        }
+        $data['certification'] = self::extractShowCertification($data);
+        return $data;
+    }
+
+    public function getMovieDetails(int $tmdbId, string $locale): ?array
+    {
+        $data = $this->singleRequest("/movie/{$tmdbId}", [
+            'language' => $locale,
+            'append_to_response' => 'release_dates',
+        ]);
+        if ($data === null) {
+            return null;
+        }
+        $data['certification'] = self::extractMovieCertification($data);
+        return $data;
+    }
+
+    public function getSeason(int $tmdbId, int $season, string $locale): ?array
+    {
+        return $this->singleRequest("/tv/{$tmdbId}/season/{$season}", ['language' => $locale]);
+    }
+
+    public function getShowCredits(int $tmdbId, string $locale = 'en-US'): ?array
+    {
+        return $this->singleRequest("/tv/{$tmdbId}/credits", ['language' => $locale]);
+    }
+
+    public function getMovieCredits(int $tmdbId, string $locale = 'en-US'): ?array
+    {
+        return $this->singleRequest("/movie/{$tmdbId}/credits", ['language' => $locale]);
+    }
+
+    public function getPerson(int $personId, string $locale = 'en-US'): ?array
+    {
+        return $this->singleRequest("/person/{$personId}", ['language' => $locale]);
+    }
+
+    public function getPersonCredits(int $personId, string $locale = 'en-US'): ?array
+    {
+        return $this->singleRequest("/person/{$personId}/combined_credits", ['language' => $locale]);
+    }
+
+    public function getTrendingShows(string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest('/trending/tv/week', ['language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    public function getPopularMovies(string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest('/movie/popular', ['language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    public function getSimilarShows(int $tmdbId, string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest("/tv/{$tmdbId}/similar", ['language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    public function getSimilarMovies(int $tmdbId, string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest("/movie/{$tmdbId}/similar", ['language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    public function getShowRecommendations(int $tmdbId, string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest("/tv/{$tmdbId}/recommendations", ['language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    public function getMovieRecommendations(int $tmdbId, string $locale = 'en-US'): array
+    {
+        $data = $this->singleRequest("/movie/{$tmdbId}/recommendations", ['language' => $locale]);
+        return $data['results'] ?? [];
+    }
+
+    /** Streaming/rent/buy availability for CERTIFICATION_COUNTRY (region drives this endpoint,
+     *  not language -- same region assumption as certification). Null if TMDB has no data at
+     *  all for that region (a real, fairly common case). @param 'tv'|'movie' $mediaType */
+    public function getWatchProviders(int $tmdbId, string $mediaType): ?array
+    {
+        $data = $this->singleRequest("/{$mediaType}/{$tmdbId}/watch/providers");
+        return ($data['results'] ?? [])[self::CERTIFICATION_COUNTRY] ?? null;
+    }
+
+    /** TMDB's keyword list -- note the endpoint's response key differs by media type
+     *  ('keywords' for movies, 'results' for tv). @param 'tv'|'movie' $mediaType
+     *  @return array<int, array{id:int, name:string}> */
+    public function getKeywords(int $tmdbId, string $mediaType): array
+    {
+        $data = $this->singleRequest("/{$mediaType}/{$tmdbId}/keywords");
+        if ($data === null) {
+            return [];
+        }
+        return $mediaType === 'movie' ? ($data['keywords'] ?? []) : ($data['results'] ?? []);
+    }
+
+    /** Franchise/saga grouping (e.g. "The Matrix Collection") -- movie-only TMDB concept. */
+    public function getCollection(int $collectionId, string $locale): ?array
+    {
+        return $this->singleRequest("/collection/{$collectionId}", ['language' => $locale]);
+    }
+
+    /** Genre names for list-endpoint results, which only carry numeric genre_ids.
+     *  @param int[] $genreIds @param 'tv'|'movie' $mediaType @return string[] */
+    public static function genreNames(array $genreIds, string $mediaType): array
+    {
+        $map = $mediaType === 'tv' ? self::TV_GENRES : self::MOVIE_GENRES;
+        return array_values(array_filter(array_map(fn ($id) => $map[$id] ?? null, $genreIds)));
+    }
+
+    public static function imageUrl(?string $path, string $size): ?string
+    {
+        return ($path === null || $path === '') ? null : self::IMAGE_BASE . '/' . $size . $path;
+    }
+
+    /** content_ratings is per-country -- pick CERTIFICATION_COUNTRY, no fallback to another
+     *  country since certification systems aren't comparable across countries. */
+    private static function extractShowCertification(array $showData): ?string
+    {
+        foreach ($showData['content_ratings']['results'] ?? [] as $entry) {
+            if ($entry['iso_3166_1'] === self::CERTIFICATION_COUNTRY) {
+                return $entry['rating'] !== '' ? $entry['rating'] : null;
+            }
+        }
+        return null;
+    }
+
+    private static function extractMovieCertification(array $movieData): ?string
+    {
+        foreach ($movieData['release_dates']['results'] ?? [] as $entry) {
+            if ($entry['iso_3166_1'] !== self::CERTIFICATION_COUNTRY) {
+                continue;
+            }
+            foreach ($entry['release_dates'] ?? [] as $release) {
+                if (($release['certification'] ?? '') !== '') {
+                    return $release['certification'];
+                }
+            }
+        }
+        return null;
+    }
+
+    private function query(array $params): string
+    {
+        return http_build_query(['api_key' => $this->apiKey] + $params);
+    }
+
+    private function singleRequest(string $path, array $query = []): ?array
+    {
+        if (!$this->isConfigured()) {
+            return null;
+        }
+
+        $ch = curl_init(self::API_BASE . $path . '?' . $this->query($query));
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_USERAGENT => 'WatchBaer/1.0',
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 20,
+        ]);
+        $response = curl_exec($ch);
+        $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
+        if ($response === false || $status < 200 || $status >= 300) {
+            return null;
+        }
+        return json_decode($response, true) ?? null;
+    }
+
+    /**
+     * Fetches every URL in $urlsByKey concurrently, decodes each successful (2xx) JSON
+     * response, applies $mapper to it, and stores the result under the matching key.
+     * Failed requests are simply omitted from $results.
+     *
+     * @param array<int|string, string> $urlsByKey
+     * @param array<int|string, mixed> $results
+     */
+    private function runBatch(array $urlsByKey, array &$results, callable $mapper): void
     {
         $multi = curl_multi_init();
         $handles = [];
 
-        foreach ($seasonNumbers as $season) {
-            $url = self::API_BASE . "/tv/{$tmdbId}/season/{$season}?api_key=" . urlencode($this->apiKey) . '&language=' . urlencode($locale);
+        foreach ($urlsByKey as $key => $url) {
             $ch = curl_init($url);
             curl_setopt_array($ch, [
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_USERAGENT => 'TraktOr/1.0',
+                CURLOPT_USERAGENT => 'WatchBaer/1.0',
                 CURLOPT_CONNECTTIMEOUT => 5,
                 CURLOPT_TIMEOUT => 20,
             ]);
             curl_multi_add_handle($multi, $ch);
-            $handles[$season] = $ch;
+            $handles[$key] = $ch;
         }
 
         $running = null;
@@ -134,20 +373,11 @@ final class TmdbClient
             }
         } while ($running > 0);
 
-        foreach ($handles as $season => $ch) {
+        foreach ($handles as $key => $ch) {
             $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             if ($status >= 200 && $status < 300) {
                 $data = json_decode(curl_multi_getcontent($ch), true) ?? [];
-                $titles = [];
-                foreach ($data['episodes'] ?? [] as $episode) {
-                    $name = trim($episode['name'] ?? '');
-                    if ($name !== '') {
-                        $titles[$episode['episode_number']] = $name;
-                    }
-                }
-                if ($titles !== []) {
-                    $results[$season] = $titles;
-                }
+                $results[$key] = $mapper($data);
             }
             curl_multi_remove_handle($multi, $ch);
         }

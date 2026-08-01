@@ -3,12 +3,17 @@
   import { removeFromWatchlist, addToWatchlist } from "../lib/api/watchlist";
   import { fetchRelatedShows, type SearchResult } from "../lib/api/search";
   import { fetchShowCast, type CastMember } from "../lib/api/people";
+  import {
+    fetchShowWatchProviders, fetchShowKeywords,
+    type WatchProviders, type Keyword,
+  } from "../lib/api/tmdbExtras";
   import { apiErrorMessage } from "../lib/api/errors";
-  import { formatAirDate, formatRelativeTime } from "../lib/utils/time";
+  import { formatAirDate, formatRelativeTime, formatRuntime } from "../lib/utils/time";
   import { translateGenre } from "../lib/utils/genres";
   import { translateStatus } from "../lib/utils/status";
   import RatingWidget from "../lib/components/RatingWidget.svelte";
   import NoteModal from "../lib/components/NoteModal.svelte";
+  import WatchProvidersModal from "../lib/components/WatchProvidersModal.svelte";
   import EpisodeList from "../lib/components/EpisodeList.svelte";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import CastRow from "../lib/components/CastRow.svelte";
@@ -26,18 +31,36 @@
   let menuOpen = $state(false);
   let menuRef: HTMLDivElement | undefined = $state();
   let noteModalOpen = $state(false);
+  let watchProvidersModalOpen = $state(false);
   let removeConfirmOpen = $state(false);
   let addToLibraryPending = $state(false);
   // "More like this" -- purely supplementary, a failed/empty fetch just leaves it hidden
   // instead of surfacing its own error state.
   let related = $state<SearchResult[] | null>(null);
   let cast = $state<CastMember[] | null>(null);
+  let providers = $state<WatchProviders | null>(null);
+  let keywords = $state<Keyword[] | null>(null);
+
+  // TMDB-style single meta line, see MovieDetail.svelte's identical treatment.
+  let metaLine = $derived(
+    [
+      show?.status ? translateStatus(show.status, $language) : null,
+      show?.network,
+      show?.certification,
+      show?.genres.length ? show.genres.map((g) => translateGenre(g, $language)).join(", ") : null,
+      show?.runtime ? formatRuntime(show.runtime, $language) : null,
+    ]
+      .filter((part) => part)
+      .join(" • "),
+  );
 
   async function load(showId: string) {
     show = null;
     error = "";
     related = null;
     cast = null;
+    providers = null;
+    keywords = null;
     try {
       show = await fetchShowDetail(Number(showId));
     } catch (e) {
@@ -52,6 +75,16 @@
       related = await fetchRelatedShows(Number(showId));
     } catch {
       related = null;
+    }
+    try {
+      providers = await fetchShowWatchProviders(Number(showId));
+    } catch {
+      providers = null;
+    }
+    try {
+      keywords = await fetchShowKeywords(Number(showId));
+    } catch {
+      keywords = null;
     }
   }
 
@@ -68,10 +101,9 @@
     }
   }
 
-  /** Toggles whether the show is hidden from Trakt's watch-progress calculation (i.e.
-   *  Continue Watching / up-next) -- watch history and the library stay untouched either
-   *  way. Updates show.progress.hidden in place instead of a full reload, matching
-   *  refreshProgress()'s lightweight-update approach. */
+  /** Toggles whether the show is hidden from the Continue Watching calculation -- watch
+   *  history and the library stay untouched either way. Updates show.progress.hidden in
+   *  place instead of a full reload, matching refreshProgress()'s lightweight-update approach. */
   async function handleToggleHidden() {
     if (!show?.progress) return;
     const wasHidden = show.progress.hidden;
@@ -185,24 +217,33 @@
                 <a
                   class="menu-item"
                   role="menuitem"
-                  href={`https://trakt.tv/shows/${show.slug}`}
+                  href={`https://www.themoviedb.org/tv/${show.id}`}
                   target="_blank"
                   rel="noopener"
                   onclick={() => (menuOpen = false)}
                 >
-                  {$t("detail.openInTrakt")}
+                  {$t("detail.openInTmdb")}
                 </a>
-                {#if show.tmdbId}
+                {#if show.imdbId}
                   <a
                     class="menu-item"
                     role="menuitem"
-                    href={`https://www.themoviedb.org/tv/${show.tmdbId}`}
+                    href={`https://www.imdb.com/title/${show.imdbId}/`}
                     target="_blank"
                     rel="noopener"
                     onclick={() => (menuOpen = false)}
                   >
-                    {$t("detail.openInTmdb")}
+                    {$t("detail.openInImdb")}
                   </a>
+                {/if}
+                {#if providers}
+                  <button
+                    class="menu-item"
+                    role="menuitem"
+                    onclick={() => { menuOpen = false; watchProvidersModalOpen = true; }}
+                  >
+                    {$t("detail.watchProvidersHeading")}
+                  </button>
                 {/if}
                 <button
                   class="menu-item"
@@ -253,46 +294,57 @@
           </div>
         </div>
         {#if show.note}<p class="text-muted note-preview">{show.note}</p>{/if}
-        <p class="row gap-xs wrap">
-          {#if show.status}<span class="badge">{translateStatus(show.status, $language)}</span>{/if}
-          {#if show.network}<span class="badge">{show.network}</span>{/if}
-          {#if show.runtime}<span class="badge">{$t("detail.minutes", { n: show.runtime })}</span>{/if}
-          {#if show.certification}<span class="badge">{show.certification}</span>{/if}
-        </p>
-        <p class="row gap-xs wrap">
-          {#each show.genres as genre}<span class="badge">{translateGenre(genre, $language)}</span>{/each}
-        </p>
+        {#if show.voteAverage || metaLine}
+          <p class="row gap-xs wrap meta-line">
+            {#if show.voteAverage}
+              <span class="row gap-xs tmdb-rating">
+                <span class="tmdb-rating-star">★</span>
+                <span class="tmdb-rating-value">{show.voteAverage.toFixed(1)}</span>
+                {#if show.voteCount}<span class="text-muted text-sm">({show.voteCount})</span>{/if}
+              </span>
+            {/if}
+            {#if show.voteAverage && metaLine}<span class="text-muted">•</span>{/if}
+            {#if metaLine}<span class="text-muted">{metaLine}</span>{/if}
+          </p>
+        {/if}
         <p>{show.overview}</p>
 
-        <RatingWidget itemType="show" id={show.id} bind:rating={show.rating} />
-
-        {#if show.progress}
-          <div class="card stack gap-xs">
-            <h2 class="m-0 card-subtitle">{$t("detail.progressTitle")}</h2>
-            <p class="text-muted">
-              {$t("detail.episodesWatched", { completed: show.progress.completed, aired: show.progress.aired })}
-              {#if show.progress.aired > 0}
-                ({Math.round((show.progress.completed / show.progress.aired) * 100)}%)
-              {/if}
-            </p>
-            <p class="text-muted">{$t("detail.lastWatched", { time: formatRelativeTime(show.progress.lastWatchedAt, $language) })}</p>
-            {#if show.progress.nextEpisode}
-              <p class="text-muted">
-                {$t("detail.nextEpisode", {
-                  code: `S${String(show.progress.nextEpisode.season).padStart(2, "0")}E${String(show.progress.nextEpisode.number).padStart(2, "0")}`,
-                })}
-                {#if show.progress.nextEpisode.title} · {show.progress.nextEpisode.title}{/if}
-                {#if show.progress.nextEpisode.firstAired} · {formatAirDate(show.progress.nextEpisode.firstAired, $language)}{/if}
-              </p>
-            {/if}
-          </div>
+        {#if keywords && keywords.length > 0}
+          <p class="row gap-xs wrap">
+            {#each keywords as kw (kw.id)}<span class="badge">{kw.name}</span>{/each}
+          </p>
         {/if}
+
+        <RatingWidget itemType="show" id={show.id} bind:rating={show.rating} />
       </div>
     </div>
 
     {#if show.inLibrary}
       <div class="stack gap-s">
-        <h2 class="m-0 card-subtitle">{$t("detail.episodesHeading")}</h2>
+        <div class="stack gap-xs">
+          <h2 class="m-0 card-subtitle">
+            {$t("detail.episodesHeading")}
+            {#if show.progress}
+              <span class="text-muted episodes-progress">
+                • {$t("detail.episodesWatchedShort", { completed: show.progress.completed, aired: show.progress.aired })}
+                {#if show.progress.aired > 0}({Math.round((show.progress.completed / show.progress.aired) * 100)}%){/if}
+              </span>
+            {/if}
+          </h2>
+          {#if show.progress}
+            <p class="text-muted text-sm m-0">
+              {$t("detail.lastWatched", { time: formatRelativeTime(show.progress.lastWatchedAt, $language) })}
+              {#if show.progress.nextEpisode}
+                •
+                {$t("detail.nextEpisode", {
+                  code: `S${String(show.progress.nextEpisode.season).padStart(2, "0")}E${String(show.progress.nextEpisode.number).padStart(2, "0")}`,
+                })}
+                {#if show.progress.nextEpisode.title} · {show.progress.nextEpisode.title}{/if}
+                {#if show.progress.nextEpisode.firstAired} · {formatAirDate(show.progress.nextEpisode.firstAired, $language)}{/if}
+              {/if}
+            </p>
+          {/if}
+        </div>
         <EpisodeList showId={show.id} collectedSeasons={show.collectedSeasons} onWatchChange={refreshProgress} />
       </div>
     {:else}
@@ -331,7 +383,7 @@
       <div class="stack gap-s related-section">
         <h2 class="m-0 card-subtitle">{$t("detail.relatedShowsHeading")}</h2>
         <div class="grid">
-          {#each related as result (`${result.type}-${result.traktId}`)}
+          {#each related as result (`${result.type}-${result.id}`)}
             <SearchResultCard {result} />
           {/each}
         </div>
@@ -355,6 +407,11 @@
       id={show.id}
       bind:note={show.note}
       onClose={() => (noteModalOpen = false)}
+    />
+    <WatchProvidersModal
+      open={watchProvidersModalOpen}
+      {providers}
+      onClose={() => (watchProvidersModalOpen = false)}
     />
   {/if}
 </div>
@@ -380,6 +437,40 @@
     margin-top: var(--space-l);
     padding-top: var(--space-xl);
     border-top: 1px solid var(--border);
+  }
+
+  .tmdb-rating {
+    align-items: baseline;
+  }
+
+  .meta-line {
+    font-size: 0.9rem;
+  }
+
+  .episodes-progress {
+    font-size: 0.9rem;
+    font-weight: 400;
+  }
+
+  .tmdb-rating-star {
+    font-size: 1.3rem;
+    line-height: 1;
+    color: #a16207;
+  }
+
+  .tmdb-rating-value {
+    font-size: 1.15rem;
+    font-weight: 700;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .tmdb-rating-star {
+      color: #fbbf24;
+    }
+  }
+
+  :root[data-theme="dark"] .tmdb-rating-star {
+    color: #fbbf24;
   }
 
   @media (max-width: 640px) {
