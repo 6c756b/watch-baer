@@ -16,7 +16,9 @@ final class EpisodeWatchRepository
         if ($episodeNumbers === []) {
             return;
         }
-        $stmt = Database::pdo()->prepare(
+        $pdo = Database::pdo();
+        $pdo->beginTransaction();
+        $stmt = $pdo->prepare(
             'INSERT INTO episode_watches (show_tmdb_id, season_number, episode_number, watched_at)
              VALUES (:show_tmdb_id, :season_number, :episode_number, :watched_at)
              ON DUPLICATE KEY UPDATE watched_at = VALUES(watched_at)'
@@ -29,6 +31,7 @@ final class EpisodeWatchRepository
                 'watched_at' => $watchedAt,
             ]);
         }
+        $pdo->commit();
     }
 
     public function unmark(int $showTmdbId, int $season, int $episodeNumber): void

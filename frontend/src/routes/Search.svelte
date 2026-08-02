@@ -9,8 +9,11 @@
   } from "../lib/api/search";
   import { apiErrorMessage } from "../lib/api/errors";
   import { debounce } from "../lib/utils/debounce";
+  import { createLoadGuard } from "../lib/utils/loadGuard";
+  import { browseContext } from "../lib/stores/browseContext";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import SkeletonGrid from "../lib/components/SkeletonGrid.svelte";
   import { t } from "../lib/i18n";
 
   type TabKey = "recShows" | "recMovies" | "trendingShows" | "popularMovies";
@@ -35,6 +38,7 @@
   // slowly (personalized recommendations, daily-ish trending/popular), not worth reloading
   // every click within one page visit.
   const tabCache = new Map<TabKey, SearchResult[]>();
+  const searchGuard = createLoadGuard();
 
   async function loadTab(key: TabKey) {
     const cached = tabCache.get(key);
@@ -78,14 +82,20 @@
       loading = false;
       return;
     }
+    const token = searchGuard.next();
     loading = true;
     error = "";
     try {
-      results = await searchTmdb(q.trim());
+      const data = await searchTmdb(q.trim());
+      if (!searchGuard.isCurrent(token)) return;
+      results = data;
     } catch (e) {
+      if (!searchGuard.isCurrent(token)) return;
       error = apiErrorMessage(e, "search.loadError", $t);
     } finally {
-      loading = false;
+      if (searchGuard.isCurrent(token)) {
+        loading = false;
+      }
     }
   }, 400);
 
@@ -93,6 +103,18 @@
     query = (e.currentTarget as HTMLInputElement).value;
     runSearch(query);
   }
+
+  $effect(() => {
+    // No query-string state on this route (search text/active tab are purely in-memory) --
+    // always just "/search".
+    if (query.trim() === "") {
+      if (tabResults) {
+        browseContext.set({ sourcePath: "/search", items: tabResults.map((r) => ({ type: r.type, id: r.id })) });
+      }
+    } else if (results) {
+      browseContext.set({ sourcePath: "/search", items: results.map((r) => ({ type: r.type, id: r.id })) });
+    }
+  });
 </script>
 
 <div class="container stack gap-l page">
@@ -109,10 +131,12 @@
   {#if query.trim() !== ""}
     {#if error}
       <StateMessage variant="error" text={error} />
-    {:else if loading}
-      <StateMessage variant="loading" text={$t("common.actionPending")} />
     {:else if results === null}
-      <StateMessage variant="empty" text={$t("search.empty")} />
+      {#if loading}
+        <SkeletonGrid />
+      {:else}
+        <StateMessage variant="empty" text={$t("search.empty")} />
+      {/if}
     {:else if results.length === 0}
       <StateMessage variant="empty" text={$t("search.noResults", { query })} />
     {:else}
@@ -138,7 +162,7 @@
     {#if tabError}
       <StateMessage variant="error" text={tabError} />
     {:else if tabLoading}
-      <StateMessage variant="loading" text={$t("common.actionPending")} />
+      <SkeletonGrid />
     {:else if tabResults && tabResults.length > 0}
       <div class="grid">
         {#each tabResults as result (`${result.type}-${result.id}`)}

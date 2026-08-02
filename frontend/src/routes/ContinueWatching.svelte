@@ -3,8 +3,11 @@
   import { fetchContinueWatching, markEpisodeWatched, type ContinueWatchingItem, type SortOrder } from "../lib/api/continueWatching";
   import { triggerFullSync } from "../lib/api/sync";
   import { apiErrorMessage } from "../lib/api/errors";
+  import { createLoadGuard } from "../lib/utils/loadGuard";
+  import { browseContext } from "../lib/stores/browseContext";
   import ShowCard from "../lib/components/ShowCard.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import SkeletonGrid from "../lib/components/SkeletonGrid.svelte";
   import ConfirmDialog from "../lib/components/ConfirmDialog.svelte";
   import { t } from "../lib/i18n";
   import { toasts } from "../lib/stores/toast";
@@ -16,15 +19,20 @@
   let sort = $state<SortOrder>("new");
   let backgroundSyncing = $state(false);
 
+  const guard = createLoadGuard();
+
   async function load() {
+    const token = guard.next();
     error = "";
     try {
       const result = await fetchContinueWatching(sort);
+      if (!guard.isCurrent(token)) return;
       items = result.items;
       if (result.stale) {
         syncInBackground();
       }
     } catch (e) {
+      if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
     }
   }
@@ -50,10 +58,16 @@
 
   onMount(load);
 
+  $effect(() => {
+    if (items) {
+      // No filters/query params on this route -- always just "/".
+      browseContext.set({ sourcePath: "/", items: items.map((item) => ({ type: "show", id: item.id })) });
+    }
+  });
+
   function setSort(next: SortOrder) {
     if (sort === next) return;
     sort = next;
-    items = null;
     load();
   }
 
@@ -112,7 +126,7 @@
   {#if error}
     <StateMessage variant="error" text={error} />
   {:else if items === null}
-    <StateMessage variant="loading" text={$t("common.pageLoading")} />
+    <SkeletonGrid />
   {:else if items.length === 0}
     <StateMessage variant="empty" text={$t(emptyKeys[Math.floor(Math.random() * emptyKeys.length)])} />
   {:else}

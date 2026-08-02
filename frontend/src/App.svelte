@@ -67,6 +67,30 @@
   let personId = $derived(matchPath("/person/:id", $currentPath));
 </script>
 
+{#snippet navIcon(icon)}
+  <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    {#if icon === "play"}
+      <circle cx="12" cy="12" r="9" />
+      <path d="M10 8.5l5 3.5-5 3.5z" fill="currentColor" stroke="none" />
+    {:else if icon === "bookmark"}
+      <path d="M7 4.5A1.5 1.5 0 0 1 8.5 3h7A1.5 1.5 0 0 1 17 4.5V20l-5-3.5L7 20V4.5Z" />
+    {:else if icon === "grid"}
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
+    {:else if icon === "search"}
+      <circle cx="11" cy="11" r="7" />
+      <line x1="16.5" y1="16.5" x2="21" y2="21" />
+    {:else}
+      <line x1="4" y1="7" x2="20" y2="7" />
+      <circle cx="9" cy="7" r="2" fill="var(--bg)" />
+      <line x1="4" y1="17" x2="20" y2="17" />
+      <circle cx="15" cy="17" r="2" fill="var(--bg)" />
+    {/if}
+  </svg>
+{/snippet}
+
 {#if !$session.checked}
   <div class="container row center full-page">
     <p class="text-muted">{$t("common.pageLoading")}</p>
@@ -80,31 +104,23 @@
       <div class="row gap-m nav-links">
         {#each navItems as item}
           <a href={item.href} use:link class:active={$currentPath === item.href} aria-label={$t(item.key)}>
-            <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              {#if item.icon === "play"}
-                <circle cx="12" cy="12" r="9" />
-                <path d="M10 8.5l5 3.5-5 3.5z" fill="currentColor" stroke="none" />
-              {:else if item.icon === "bookmark"}
-                <path d="M7 4.5A1.5 1.5 0 0 1 8.5 3h7A1.5 1.5 0 0 1 17 4.5V20l-5-3.5L7 20V4.5Z" />
-              {:else if item.icon === "grid"}
-                <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
-                <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
-                <rect x="3.5" y="13.5" width="7" height="7" rx="1" />
-                <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
-              {:else if item.icon === "search"}
-                <circle cx="11" cy="11" r="7" />
-                <line x1="16.5" y1="16.5" x2="21" y2="21" />
-              {:else}
-                <line x1="4" y1="7" x2="20" y2="7" />
-                <circle cx="9" cy="7" r="2" fill="var(--bg)" />
-                <line x1="4" y1="17" x2="20" y2="17" />
-                <circle cx="15" cy="17" r="2" fill="var(--bg)" />
-              {/if}
-            </svg>
+            {@render navIcon(item.icon)}
             <span class="nav-label">{$t(item.key)}</span>
           </a>
         {/each}
       </div>
+    </nav>
+
+    <!-- Mobile only (see media query) -- a fixed bottom tab bar instead of the top row, since
+         icon-only top-nav buttons stop all fitting on narrow phones. Thumb-reachable and always
+         visible, matching how this app gets used day-to-day: installed as a homescreen webapp. -->
+    <nav class="bottom-nav">
+      {#each navItems as item}
+        <a href={item.href} use:link class:active={$currentPath === item.href}>
+          {@render navIcon(item.icon)}
+          <span class="bottom-nav-label">{$t(item.key)}</span>
+        </a>
+      {/each}
     </nav>
   {/if}
 
@@ -157,17 +173,21 @@
     display: block;
   }
 
-  /* Wordmark is drawn in dark teal/near-black, invisible on a dark surface --
-     invert() flips lightness and hue-rotate(180deg) rotates the hue back so the
-     brand colors stay roughly intact instead of turning into their complements. */
+  /* Wordmark is drawn in dark teal/near-black, invisible on a dark surface -- keep the real
+     brand colors and add a soft white glow behind the shape instead (drop-shadow follows the
+     PNG's alpha channel, unlike box-shadow) so it reads against a dark background. */
   @media (prefers-color-scheme: dark) {
     .logo {
-      filter: invert(1) hue-rotate(180deg);
+      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.8));
     }
   }
 
   :root[data-theme="dark"] .logo {
-    filter: invert(1) hue-rotate(180deg);
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.8));
+  }
+
+  :root[data-theme="light"] .logo {
+    filter: none;
   }
 
   nav a {
@@ -193,9 +213,33 @@
     flex-shrink: 0;
   }
 
+  .bottom-nav {
+    display: none;
+  }
+
+  .bottom-nav a {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: var(--space-xs) 2px;
+    border-radius: 0;
+  }
+
+  .bottom-nav-label {
+    font-size: 0.7rem;
+    text-align: center;
+    line-height: 1.1;
+  }
+
   @media (max-width: 640px) {
     nav {
       padding-block: var(--space-s);
+      /* Only the logo is left in the top bar now (nav-links moved to .bottom-nav below) --
+         center it instead of leaving it stuck at the start from .space-between's flex-start
+         fallback with a single child. No effect on .bottom-nav itself: its links already fill
+         the row via flex, leaving no free space to center within. */
+      justify-content: center;
     }
 
     .logo {
@@ -203,15 +247,24 @@
     }
 
     .nav-links {
-      gap: var(--space-s);
-    }
-
-    .nav-label {
       display: none;
     }
 
-    nav a {
-      padding: var(--space-s);
+    .bottom-nav {
+      display: flex;
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 10;
+      background: var(--bg);
+      border-top: 1px solid var(--border);
+      border-bottom: none;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    main {
+      padding-bottom: calc(64px + env(safe-area-inset-bottom));
     }
   }
 </style>

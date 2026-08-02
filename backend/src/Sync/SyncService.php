@@ -68,11 +68,27 @@ final class SyncService
         @set_time_limit(0);
 
         try {
+            $showIds = $this->shows->allTmdbIds();
+            $movieIds = $this->movies->allTmdbIds();
+
+            // Fetched library-wide and concurrently instead of one show/movie at a time --
+            // syncShow()/syncMovie() each used to make their own single-item TMDB request, so a
+            // large library paid for N sequential round-trips (see 2026-08-01 review finding).
+            $showDetails = $this->tmdb->getManyRawDetails($showIds, 'tv', 'en-US');
+            $movieDetails = $this->tmdb->getManyRawDetails($movieIds, 'movie', 'en-US');
+
             $shows = 0;
             $skipped = 0;
-            foreach ($this->shows->allTmdbIds() as $tmdbId) {
+            foreach ($showIds as $tmdbId) {
+                $show = $showDetails[$tmdbId] ?? null;
+                if ($show === null) {
+                    $skipped++;
+                    continue;
+                }
                 try {
-                    $this->syncShow($tmdbId);
+                    $this->shows->upsert($this->mapShow($show));
+                    $this->applyShowTranslation($tmdbId);
+                    $this->recomputeProgress($tmdbId);
                     $shows++;
                 } catch (Throwable) {
                     $skipped++;
@@ -80,9 +96,15 @@ final class SyncService
             }
 
             $movies = 0;
-            foreach ($this->movies->allTmdbIds() as $tmdbId) {
+            foreach ($movieIds as $tmdbId) {
+                $movie = $movieDetails[$tmdbId] ?? null;
+                if ($movie === null) {
+                    $skipped++;
+                    continue;
+                }
                 try {
-                    $this->syncMovie($tmdbId);
+                    $this->movies->upsert($this->mapMovie($movie));
+                    $this->applyMovieTranslation($tmdbId);
                     $movies++;
                 } catch (Throwable) {
                     $skipped++;
@@ -91,7 +113,7 @@ final class SyncService
 
             $result = ['shows' => $shows, 'movies' => $movies, 'skipped' => $skipped];
             $warning = $skipped > 0
-                ? "{$skipped} Eintrag/Einträge beim Sync übersprungen (TMDB-Metadaten-Abruf fehlgeschlagen)."
+                ? "{$skipped} item(s) skipped during sync (TMDB metadata fetch failed)."
                 : null;
             $this->state->markIdle('full', $warning);
             return $result;
@@ -165,13 +187,12 @@ final class SyncService
     }
 
     /** Season/episode shape for the episode list -- cacheable, rarely changes. Episode titles
-     *  come from the per-language cache (see resolveEpisodeTitles()); watched status is
-     *  computed live from episode_watches (see getProgress()). */
+     *  come from the per-language cache (see resolveEpisodeTitlesAndOverviews()); watched status
+     *  is computed live from episode_watches (see getProgress()). */
     public function getSeasonShape(int $showTmdbId): array
     {
         $structure = $this->seasonStructure($showTmdbId);
-        $titles = $this->resolveEpisodeTitles($showTmdbId, $structure['seasons']);
-        $overviews = $this->resolveSeasonOverviews($showTmdbId, $structure['seasons']);
+        ['titles' => $titles, 'overviews' => $overviews] = $this->resolveEpisodeTitlesAndOverviews($showTmdbId, $structure['seasons']);
 
         return array_map(fn ($season) => [
             'number' => $season['number'],
@@ -208,14 +229,16 @@ final class SyncService
     }
 
     /** Public wrapper around the cached season/episode structure -- used by the one-off
-     *  episode-history reconstruction script (see migrations/009b_backfill_episode_watches.php). */
+     *  episode-history reconstruction script (see migrations/009b_backfill_episode_watches.php).
+     *  @internal */
     public function ensureSeasonStructure(int $showTmdbId): array
     {
         return $this->seasonStructure($showTmdbId);
     }
 
     /** Public wrapper to recompute show_progress's aggregates after directly writing to
-     *  episode_watches (used by the same reconstruction script). */
+     *  episode_watches (used by the same reconstruction script).
+     *  @internal */
     public function refreshProgress(int $showTmdbId): void
     {
         $this->recomputeProgress($showTmdbId);
@@ -277,73 +300,60 @@ final class SyncService
     }
 
     /**
-     * Episode titles for the current language -- first from shows.episode_translations, only
-     * seasons with missing episodes (newly aired episodes or first-time lookup) are fetched
-     * via TMDB and written back. Titles that have already been assigned practically never
-     * change after their initial release -- a manual "sync now" covers the rare correction case.
+     * Episode titles and season overviews for the current language, resolved together --
+     * first from their respective caches (shows.episode_translations / shows.season_overviews),
+     * only seasons missing from either cache are fetched from TMDB. Both live in the same
+     * /tv/{id}/season/{n} payload, so a season missing from just one cache is still fetched
+     * only once and both extractors run over that same result, instead of hitting the
+     * endpoint twice for the same season. Titles/overviews that are already cached practically
+     * never change after a season's initial release -- a manual "sync now" covers the rare
+     * correction case.
      *
      * @param array<int, array{number:int, year:?int, episodes: array<int, array{number:int, firstAired:?string}>}> $seasons from seasonStructure()
-     * @return array<int, array<int, string>> [season => [episode number => title]]
+     * @return array{titles: array<int, array<int, string>>, overviews: array<int, string>}
      */
-    private function resolveEpisodeTitles(int $showTmdbId, array $seasons): array
+    private function resolveEpisodeTitlesAndOverviews(int $showTmdbId, array $seasons): array
     {
-        $cached = $this->shows->getEpisodeTranslations($showTmdbId, $this->language);
+        $cachedTitles = $this->shows->getEpisodeTranslations($showTmdbId, $this->language);
+        $cachedOverviews = $this->shows->getSeasonOverviews($showTmdbId, $this->language);
 
-        $missingSeasons = [];
+        $missingTitleSeasons = [];
+        $missingOverviewSeasons = [];
         foreach ($seasons as $season) {
             $knownEpisodes = array_column($season['episodes'], 'number');
-            $cachedEpisodes = array_keys($cached[$season['number']] ?? []);
+            $cachedEpisodes = array_keys($cachedTitles[$season['number']] ?? []);
             if ($knownEpisodes !== [] && array_diff($knownEpisodes, $cachedEpisodes) !== []) {
-                $missingSeasons[] = $season['number'];
+                $missingTitleSeasons[] = $season['number'];
+            }
+            if (!isset($cachedOverviews[$season['number']])) {
+                $missingOverviewSeasons[] = $season['number'];
             }
         }
 
-        if ($missingSeasons === []) {
-            return $cached;
-        }
-
-        $fetched = $this->tmdb->getManySeasonEpisodeTitles($showTmdbId, $missingSeasons, Languages::locale($this->language));
-
-        if ($fetched !== []) {
-            $this->shows->mergeEpisodeTranslations($showTmdbId, $this->language, $fetched);
-        }
-
-        // $fetched first: for seasons that were just freshly loaded, it's the
-        // more complete/fresher source than the (possibly incomplete) cache state.
-        return $fetched + $cached;
-    }
-
-    /**
-     * Season overviews (descriptions) for the current language -- first from
-     * shows.season_overviews, only seasons with no cached overview for this language are
-     * fetched via TMDB and written back. Same "practically never changes after initial
-     * release" reasoning as resolveEpisodeTitles() applies here.
-     *
-     * @param array<int, array{number:int, year:?int, episodes: array}> $seasons from seasonStructure()
-     * @return array<int, string> [season number => overview]
-     */
-    private function resolveSeasonOverviews(int $showTmdbId, array $seasons): array
-    {
-        $cached = $this->shows->getSeasonOverviews($showTmdbId, $this->language);
-
-        $missingSeasons = [];
-        foreach ($seasons as $season) {
-            if (!isset($cached[$season['number']])) {
-                $missingSeasons[] = $season['number'];
-            }
-        }
+        $missingSeasons = array_values(array_unique([...$missingTitleSeasons, ...$missingOverviewSeasons]));
 
         if ($missingSeasons === []) {
-            return $cached;
+            return ['titles' => $cachedTitles, 'overviews' => $cachedOverviews];
         }
 
-        $fetched = $this->tmdb->getManySeasonOverviews($showTmdbId, $missingSeasons, Languages::locale($this->language));
+        $fetched = $this->tmdb->getManySeasons($showTmdbId, $missingSeasons, Languages::locale($this->language));
 
-        if ($fetched !== []) {
-            $this->shows->mergeSeasonOverviews($showTmdbId, $this->language, $fetched);
+        $fetchedTitles = array_intersect_key(TmdbClient::extractEpisodeTitles($fetched), array_flip($missingTitleSeasons));
+        $fetchedOverviews = array_intersect_key(TmdbClient::extractSeasonOverviews($fetched), array_flip($missingOverviewSeasons));
+
+        if ($fetchedTitles !== []) {
+            $this->shows->mergeEpisodeTranslations($showTmdbId, $this->language, $fetchedTitles);
+        }
+        if ($fetchedOverviews !== []) {
+            $this->shows->mergeSeasonOverviews($showTmdbId, $this->language, $fetchedOverviews);
         }
 
-        return $fetched + $cached;
+        // Fetched first in each merge: for seasons just freshly loaded, it's the more
+        // complete/fresher source than the (possibly incomplete) cache state.
+        return [
+            'titles' => $fetchedTitles + $cachedTitles,
+            'overviews' => $fetchedOverviews + $cachedOverviews,
+        ];
     }
 
     /** Recomputes show_progress's cached aggregate columns (aired/completed/last+next
@@ -353,7 +363,7 @@ final class SyncService
     {
         $structure = $this->seasonStructure($showTmdbId);
         $watchedBySeason = $this->episodeWatches->allForShow($showTmdbId);
-        $titles = $this->resolveEpisodeTitles($showTmdbId, $structure['seasons']);
+        $titles = $this->resolveEpisodeTitlesAndOverviews($showTmdbId, $structure['seasons'])['titles'];
 
         $aired = 0;
         $completed = 0;
@@ -818,9 +828,10 @@ final class SyncService
             // map, not the 'name' field (this call happens to always be en-US already, but
             // keying by id keeps slug generation independent of whatever locale TMDB used).
             'genres' => json_encode(array_map([self::class, 'slugifyGenre'], TmdbClient::genreNames(array_column($show['genres'] ?? [], 'id'), 'tv'))),
-            // Poster/backdrop are set separately via applyShowTranslation().
-            'poster_url' => null,
-            'backdrop_url' => null,
+            // Language-independent, so set directly from this canonical en-US payload instead
+            // of relying on applyShowTranslation() (which only runs for non-English installs).
+            'poster_url' => TmdbClient::imageUrl($show['poster_path'] ?? null, 'w500'),
+            'backdrop_url' => TmdbClient::imageUrl($show['backdrop_path'] ?? null, 'w1280'),
             'aired_episodes' => $show['number_of_episodes'] ?? null,
             'certification' => $show['certification'] ?? null,
             'imdb_id' => $show['external_ids']['imdb_id'] ?? null,
@@ -841,8 +852,10 @@ final class SyncService
             'status' => strtolower($movie['status'] ?? ''),
             // See previewShow()'s comment.
             'genres' => json_encode(array_map([self::class, 'slugifyGenre'], TmdbClient::genreNames(array_column($movie['genres'] ?? [], 'id'), 'movie'))),
-            'poster_url' => null,
-            'backdrop_url' => null,
+            // Language-independent, so set directly from this canonical en-US payload instead
+            // of relying on applyMovieTranslation() (which only runs for non-English installs).
+            'poster_url' => TmdbClient::imageUrl($movie['poster_path'] ?? null, 'w500'),
+            'backdrop_url' => TmdbClient::imageUrl($movie['backdrop_path'] ?? null, 'w1280'),
             'runtime' => $movie['runtime'] ?? null,
             'released' => $movie['release_date'] ?: null,
             'certification' => $movie['certification'] ?? null,
@@ -873,9 +886,9 @@ final class SyncService
         ];
     }
 
-    /** Sets poster/backdrop (always) and merges the translation for the current language (if
-     *  != 'en') -- fetched separately from mapShow()'s canonical en-US call since this is a
-     *  lightweight, batchable lookup (reused as-is from before, just TMDB-only now). */
+    /** Merges the translation for the current language (if != 'en') -- fetched separately
+     *  from mapShow()'s canonical en-US call since this is a lightweight, batchable lookup.
+     *  Poster/backdrop are language-independent and set directly in mapShow() instead. */
     private function applyShowTranslation(int $tmdbId): void
     {
         if ($this->language === 'en') {
@@ -887,7 +900,6 @@ final class SyncService
             return;
         }
 
-        $this->shows->updateImages($tmdbId, $detail['poster_url'], $detail['backdrop_url']);
         $this->shows->mergeTranslation(
             $tmdbId,
             $this->language,
@@ -896,6 +908,8 @@ final class SyncService
         );
     }
 
+    /** Merges the translation for the current language (if != 'en'). Poster/backdrop are
+     *  language-independent and set directly in mapMovie() instead. */
     private function applyMovieTranslation(int $tmdbId): void
     {
         if ($this->language === 'en') {
@@ -907,7 +921,6 @@ final class SyncService
             return;
         }
 
-        $this->movies->updateImages($tmdbId, $detail['poster_url'], $detail['backdrop_url']);
         $this->movies->mergeTranslation(
             $tmdbId,
             $this->language,

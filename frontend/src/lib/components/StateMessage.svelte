@@ -1,11 +1,9 @@
 <script lang="ts">
-  let { variant, text, icon }: { variant: "loading" | "empty" | "error"; text: string; icon?: string } = $props();
+  let { variant, text, icon }: { variant: "empty" | "error"; text: string; icon?: string } = $props();
 </script>
 
 <div class="state-message state-message-{variant}">
-  {#if variant === "loading"}
-    <img class="state-icon-loading" src="{import.meta.env.BASE_URL}loading-raccoon.png" alt="" />
-  {:else if variant === "empty"}
+  {#if variant === "empty"}
     <img class="state-icon-empty" src="{import.meta.env.BASE_URL}{icon ?? 'empty-raccoon.png'}" alt="" />
   {:else}
     <svg class="state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -45,24 +43,25 @@
     color: var(--danger);
   }
 
-  .state-icon-loading {
-    width: 280px;
-    height: auto;
-    transform-origin: bottom center;
-    animation: raccoon-wobble 1s ease-in-out infinite;
-  }
-
   .state-icon-empty {
     width: 220px;
     height: auto;
   }
 
-  @keyframes raccoon-wobble {
-    0%, 100% {
-      transform: rotate(-5deg);
+  /* This illustration carries dark outlines/props (the wordmark on the bin, the dark couch
+     and TV) that blend into a dark page background -- same soft white glow fix as the logo
+     (see App.svelte), not a color shift so the artwork's own colors stay intact. */
+  @media (prefers-color-scheme: dark) {
+    .state-icon-empty {
+      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.8));
     }
-    50% {
-      transform: rotate(5deg);
-    }
+  }
+
+  :root[data-theme="dark"] .state-icon-empty {
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.8));
+  }
+
+  :root[data-theme="light"] .state-icon-empty {
+    filter: none;
   }
 </style>

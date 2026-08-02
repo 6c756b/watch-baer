@@ -76,16 +76,6 @@ final class ShowRepository
         $stmt->execute($row);
     }
 
-    public function updateImages(int $tmdbId, ?string $posterUrl, ?string $backdropUrl): void
-    {
-        Database::pdo()->prepare(
-            'UPDATE shows SET
-                poster_url = COALESCE(:poster_url, poster_url),
-                backdrop_url = COALESCE(:backdrop_url, backdrop_url)
-             WHERE tmdb_id = :id'
-        )->execute(['poster_url' => $posterUrl, 'backdrop_url' => $backdropUrl, 'id' => $tmdbId]);
-    }
-
     /** Merges one language into the translations JSON column, without overwriting other languages. */
     public function mergeTranslation(int $tmdbId, string $language, ?string $title, ?string $overview): void
     {

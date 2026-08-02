@@ -4,7 +4,7 @@
   <p><strong>A lightweight, self-hosted tracker for your shows and movies.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.6.0-166534" alt="Version 0.6.0" />
+    <img src="https://img.shields.io/badge/version-0.7.0-166534" alt="Version 0.7.0" />
     <img src="https://img.shields.io/badge/license-MIT-166534" alt="MIT License" />
     <img src="https://img.shields.io/badge/i18n-EN%20%7C%20DE-166534" alt="Available in English and German" />
   </p>

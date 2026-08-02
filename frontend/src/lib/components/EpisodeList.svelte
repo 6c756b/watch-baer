@@ -8,6 +8,7 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { toasts } from "../stores/toast";
   import { apiErrorMessage } from "../api/errors";
+  import { createLoadGuard } from "../utils/loadGuard";
   import { t } from "../i18n";
 
   /** Called after a watch/unwatch/season/collection mutation succeeds, so the parent (e.g.
@@ -32,6 +33,9 @@
     | { kind: "season"; key: string; season: number; prior: EpisodeRef[] };
   let pendingMark = $state<PendingMark | null>(null);
 
+  const shapeGuard = createLoadGuard();
+  const progressGuard = createLoadGuard();
+
   type SeasonRow = SeasonShape & { progressState: "loading" | "unavailable" | SeasonProgress; collected: boolean };
 
   const rows = $derived<SeasonRow[]>(
@@ -43,20 +47,27 @@
   );
 
   async function loadShape() {
+    const token = shapeGuard.next();
     shapeError = "";
     try {
-      shape = await fetchSeasonShape(showId);
+      const result = await fetchSeasonShape(showId);
+      if (!shapeGuard.isCurrent(token)) return;
+      shape = result;
     } catch {
+      if (!shapeGuard.isCurrent(token)) return;
       shapeError = $t("episodes.loadError");
     }
   }
 
   async function loadProgress() {
+    const token = progressGuard.next();
     progressError = "";
     try {
       const seasons = await fetchProgress(showId);
+      if (!progressGuard.isCurrent(token)) return;
       progress = new Map(seasons.map((s) => [s.number, s]));
     } catch {
+      if (!progressGuard.isCurrent(token)) return;
       progressError = $t("episodes.progressLoadError");
     }
   }
@@ -189,7 +200,11 @@
   {#if shapeError}
     <StateMessage variant="error" text={shapeError} />
   {:else if !shape}
-    <StateMessage variant="loading" text={$t("common.pageLoading")} />
+    {#each Array(4) as _}
+      <div class="card season">
+        <div class="skeleton skeleton-line skeleton-line-short"></div>
+      </div>
+    {/each}
   {:else}
     {#each rows as season (season.number)}
       {@const sp = season.progressState}

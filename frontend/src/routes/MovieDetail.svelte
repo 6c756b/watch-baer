@@ -12,12 +12,16 @@
   import { formatAirDate, formatRuntime } from "../lib/utils/time";
   import { translateGenre } from "../lib/utils/genres";
   import { translateStatus } from "../lib/utils/status";
+  import { createLoadGuard } from "../lib/utils/loadGuard";
   import RatingWidget from "../lib/components/RatingWidget.svelte";
+  import DetailMetaLine from "../lib/components/DetailMetaLine.svelte";
   import NoteModal from "../lib/components/NoteModal.svelte";
   import WatchProvidersModal from "../lib/components/WatchProvidersModal.svelte";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import CastRow from "../lib/components/CastRow.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import DetailHeaderSkeleton from "../lib/components/DetailHeaderSkeleton.svelte";
+  import DetailNavRow from "../lib/components/DetailNavRow.svelte";
   import { language } from "../lib/stores/settings";
   import { toasts } from "../lib/stores/toast";
   import { t } from "../lib/i18n";
@@ -41,6 +45,8 @@
   let keywords = $state<Keyword[] | null>(null);
   let collectionDetail = $state<TmdbCollectionDetail | null>(null);
 
+  const guard = createLoadGuard();
+
   // TMDB-style single meta line ("16 · 25.09.2025 (DE) · Thriller, Krimi · 2h 42m") instead
   // of a row of pill badges -- this is descriptive metadata, not tags, so it shouldn't look
   // like any of the tag-shaped things (genres used to live here too, folded in below).
@@ -56,46 +62,76 @@
       .join(" • "),
   );
 
-  async function load(movieId: string) {
-    movie = null;
-    error = "";
-    related = null;
-    cast = null;
-    providers = null;
-    keywords = null;
-    collectionDetail = null;
+  async function loadMovie(id: number, token: number) {
     try {
-      movie = await fetchMovieDetail(Number(movieId));
+      const result = await fetchMovieDetail(id);
+      if (!guard.isCurrent(token)) return;
+      movie = result;
     } catch (e) {
+      if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
+      return;
     }
-    try {
-      cast = await fetchMovieCast(Number(movieId));
-    } catch {
-      cast = null;
-    }
-    try {
-      related = await fetchRelatedMovies(Number(movieId));
-    } catch {
-      related = null;
-    }
-    try {
-      providers = await fetchMovieWatchProviders(Number(movieId));
-    } catch {
-      providers = null;
-    }
-    try {
-      keywords = await fetchMovieKeywords(Number(movieId));
-    } catch {
-      keywords = null;
-    }
-    if (movie?.tmdbCollection) {
+
+    // Depends on movie.tmdbCollection, only known once the primary fetch above resolved.
+    if (movie.tmdbCollection) {
       try {
-        collectionDetail = await fetchCollection(movie.tmdbCollection.id);
+        const result = await fetchCollection(movie.tmdbCollection.id);
+        if (!guard.isCurrent(token)) return;
+        collectionDetail = result;
       } catch {
+        if (!guard.isCurrent(token)) return;
         collectionDetail = null;
       }
+    } else {
+      collectionDetail = null;
     }
+  }
+
+  async function loadCast(id: number, token: number) {
+    const result = await fetchMovieCast(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    cast = result;
+  }
+
+  async function loadRelated(id: number, token: number) {
+    const result = await fetchRelatedMovies(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    related = result;
+  }
+
+  async function loadProviders(id: number, token: number) {
+    const result = await fetchMovieWatchProviders(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    providers = result;
+  }
+
+  async function loadKeywords(id: number, token: number) {
+    const result = await fetchMovieKeywords(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    keywords = result;
+  }
+
+  // None of these five depend on each other (collectionDetail depends on movie, but that's
+  // chained inside loadMovie itself) -- fired independently instead of gated behind a single
+  // Promise.allSettled, so the header can paint as soon as the primary movie fetch resolves
+  // instead of waiting for the slowest of the five (cast/related/providers/keywords proxy to
+  // TMDB and can take noticeably longer than the local movie lookup).
+  async function load(movieId: string) {
+    const token = guard.next();
+    error = "";
+    const id = Number(movieId);
+    // Each loadX() commits its own field as soon as ITS OWN fetch resolves (that's what lets
+    // the header paint early) -- Promise.all here only makes `load()` itself resolve once
+    // everything has settled, for any future caller that needs to know the whole page is up
+    // to date (see ShowDetail.svelte's identical pattern, used by its handleAddToLibrary()).
+    await Promise.all([
+      loadMovie(id, token),
+      loadCast(id, token),
+      loadRelated(id, token),
+      loadProviders(id, token),
+      loadKeywords(id, token),
+    ]);
   }
 
   async function handleMarkWatched() {
@@ -173,10 +209,11 @@
 <svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 <div class="container stack gap-l page">
+  <DetailNavRow type="movie" id={Number(id)} />
   {#if error}
     <StateMessage variant="error" text={error} />
   {:else if !movie}
-    <StateMessage variant="loading" text={$t("common.pageLoading")} />
+    <DetailHeaderSkeleton />
   {:else}
     <div class="row gap-l wrap detail-head">
       <div class="poster">
@@ -240,26 +277,8 @@
           </div>
         </div>
         {#if movie.note}<p class="text-muted note-preview">{movie.note}</p>{/if}
-        {#if movie.voteAverage || metaLine}
-          <p class="row gap-xs wrap meta-line">
-            {#if movie.voteAverage}
-              <span class="row gap-xs tmdb-rating">
-                <span class="tmdb-rating-star">★</span>
-                <span class="tmdb-rating-value">{movie.voteAverage.toFixed(1)}</span>
-                {#if movie.voteCount}<span class="text-muted text-sm">({movie.voteCount})</span>{/if}
-              </span>
-            {/if}
-            {#if movie.voteAverage && metaLine}<span class="text-muted">•</span>{/if}
-            {#if metaLine}<span class="text-muted">{metaLine}</span>{/if}
-          </p>
-        {/if}
+        <DetailMetaLine voteAverage={movie.voteAverage} voteCount={movie.voteCount} {metaLine} />
         <p>{movie.overview}</p>
-
-        {#if keywords && keywords.length > 0}
-          <p class="row gap-xs wrap">
-            {#each keywords as kw (kw.id)}<span class="badge">{kw.name}</span>{/each}
-          </p>
-        {/if}
 
         <div class="row gap-s wrap">
           <RatingWidget itemType="movie" id={movie.id} bind:rating={movie.rating} />
@@ -277,6 +296,12 @@
             </button>
           {/if}
         </div>
+
+        {#if keywords && keywords.length > 0}
+          <p class="row gap-xs wrap">
+            {#each keywords as kw (kw.id)}<span class="badge">{kw.name}</span>{/each}
+          </p>
+        {/if}
       </div>
     </div>
 
@@ -331,35 +356,6 @@
     margin-top: var(--space-l);
     padding-top: var(--space-xl);
     border-top: 1px solid var(--border);
-  }
-
-  .tmdb-rating {
-    align-items: baseline;
-  }
-
-  .meta-line {
-    font-size: 0.9rem;
-  }
-
-  .tmdb-rating-star {
-    font-size: 1.3rem;
-    line-height: 1;
-    color: #a16207;
-  }
-
-  .tmdb-rating-value {
-    font-size: 1.15rem;
-    font-weight: 700;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .tmdb-rating-star {
-      color: #fbbf24;
-    }
-  }
-
-  :root[data-theme="dark"] .tmdb-rating-star {
-    color: #fbbf24;
   }
 
   .menu-container {

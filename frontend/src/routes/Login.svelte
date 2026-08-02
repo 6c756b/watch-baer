@@ -73,6 +73,14 @@
     align-self: center;
   }
 
+  /* Wordmark is drawn in dark teal/near-black, invisible on a dark surface -- same fix as
+     App.svelte's header logo, see the comment there for why a glow instead of a color shift. */
+  @media (prefers-color-scheme: dark) {
+    .login-logo {
+      filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 3px #fff) drop-shadow(0 0 6px rgba(255, 255, 255, 0.8));
+    }
+  }
+
   .login-intro {
     text-align: center;
     font-size: 0.95rem;

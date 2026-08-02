@@ -5,6 +5,73 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.7.0] - 2026-08-02
+
+### Added
+
+- **In-page navigation on show/movie detail pages** — a subtle row between the top nav and the
+  poster: a Back button that returns to whichever list (Library, Watchlist, Continue Watching,
+  Search) you came from — including its filters/sort, not just one browser-history step back —
+  plus Previous/Next links that step through that list in poster order. The browse-context (and
+  the list's own URL) is left untouched when jumping via related-titles/cast, so both are still
+  there when you land back inside it; Previous/Next simply don't show for an item outside that list.
+
+### Fixed
+
+- Mobile nav could clip icons at narrower phone widths, depending on exact screen size — the top
+  row is now a fixed bottom tab bar below ~640px (thumb-reachable, matches how the app actually
+  gets used day-to-day as a homescreen webapp), with the wordmark centered in the now-single-item
+  top bar. Desktop/tablet keeps the original top nav.
+- Fresh installs (or any install left on the default English language) never got a poster or
+  backdrop image for any show/movie — the image URL was only ever set by the non-English
+  translation step, which returns immediately for English before reaching that code.
+- `fullSync()` fetched TMDB metadata for one show/movie at a time in sequence instead of
+  concurrently, and a rate-limited or transiently-failed request was silently dropped with no
+  retry — both fixed together (batched fetching + a single retry on 429/5xx), verified against a
+  real full-library sync with zero items skipped.
+- Marking a whole season watched wrote one `episode_watches` row at a time with no transaction —
+  a connection drop or deadlock mid-write could leave it partially marked, with the progress
+  summary then computed off that inconsistent state.
+- Logins didn't survive a day, especially when the app was installed as a homescreen webapp —
+  the session cookie had no lifetime (discarded whenever iOS/Android fully closed the standalone
+  app instead of just backgrounding it), and PHP's server-side session lifetime defaulted to 24
+  minutes regardless. Both now match at 30 days.
+- Switching between Weiterschauen/Watchlist/Library or navigating between shows/movies/people
+  briefly flashed the loading-raccoon illustration even when the underlying data was already
+  loaded or resolved near-instantly — list and detail pages now keep their previous content
+  visible while refetching, falling back to a shape-matching skeleton placeholder only on a
+  genuine first load, instead of clearing to a blank loading state first.
+- Show/movie detail pages waited for cast, related titles, watch providers and keywords to all
+  finish loading before rendering anything, even though the title/poster data itself resolves
+  far faster (it's local) than those TMDB-proxied extras — the header now renders as soon as
+  its own fetch resolves, and the other sections pop in independently as they arrive.
+- Keywords (tags) on show/movie detail pages loaded a beat after the rest of the page and,
+  sitting above the rating/action row, visibly pushed the rating stars down once they arrived —
+  moved below the rating/action row so late-arriving tags no longer shift it.
+- Nightly sync cron job's summary log referenced fields (`ratings`, `lists`, `watchlist`) that
+  no longer exist on `fullSync()`'s return value since the Trakt removal — every run logged
+  "undefined array key" warnings and printed an incomplete summary instead of real counts.
+- Header logo, login page logo, and the empty-state illustrations all carry dark-teal text or
+  dark outlines that were hard to make out against a dark page background — dark mode now adds
+  a soft white glow behind each instead (colors stay intact), with a light-theme override so the
+  glow doesn't linger when the OS is dark but the app's own theme is explicitly set to Light.
+- Episode titles and season overviews were fetched from TMDB in two separate requests per
+  season whenever both were uncached (e.g. a show's first view in a new language), even though
+  both live in the same TMDB response — now resolved from a single shared fetch.
+- Show/movie detail pages loaded cast, related titles, watch providers and keywords one after
+  another instead of concurrently, stacking up their round-trip latency for no reason.
+
+### Changed
+
+- The loading-raccoon illustration and `StateMessage`'s "loading" variant are gone, replaced by
+  muted skeleton placeholders that match the real card/detail-page layout.
+- The three modal dialogs (notes, confirmation, watch providers) now share one `Modal`
+  component instead of each carrying its own copy of the same backdrop/dialog CSS.
+- The rating badge and TMDB-style meta line on show/movie detail pages are now a shared
+  component instead of duplicated markup and CSS on both pages.
+
 ## [0.6.0] - 2026-08-01
 
 ### Added

@@ -38,13 +38,22 @@ export function navigate(path: string, replace = false): void {
   updatePath();
 }
 
-export function link(node: HTMLAnchorElement) {
-  const rawHref = node.getAttribute("href") ?? "";
+// Most callers pass no argument (`use:link`) -- the href attribute is set once and never
+// changes for that DOM node (e.g. one <a> per keyed {#each} item). A few (DetailNavRow's
+// Previous/Next, where the SAME anchor's href changes while it stays mounted) pass the current
+// href explicitly (`use:link={href}`) so Svelte re-invokes update() whenever it changes --
+// without that, the click handler's closure would silently keep using the very first href.
+export function link(node: HTMLAnchorElement, href?: string) {
+  let rawHref = href ?? node.getAttribute("href") ?? "";
+
   // Set a real href attribute to the full path, so middle-click/open-in-new-tab (which
   // bypass the click handler below) still land on the correct, subfolder-prefixed URL.
-  if (rawHref && !rawHref.startsWith("http")) {
-    node.setAttribute("href", withBase(rawHref));
+  function applyHref() {
+    if (rawHref && !rawHref.startsWith("http")) {
+      node.setAttribute("href", withBase(rawHref));
+    }
   }
+  applyHref();
 
   function onClick(event: MouseEvent) {
     if (
@@ -66,6 +75,10 @@ export function link(node: HTMLAnchorElement) {
 
   node.addEventListener("click", onClick);
   return {
+    update(newHref?: string) {
+      rawHref = newHref ?? node.getAttribute("href") ?? "";
+      applyHref();
+    },
     destroy() {
       node.removeEventListener("click", onClick);
     },

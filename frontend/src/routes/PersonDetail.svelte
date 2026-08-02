@@ -3,8 +3,10 @@
   import type { SearchResult } from "../lib/api/search";
   import { apiErrorMessage } from "../lib/api/errors";
   import { formatAirDate } from "../lib/utils/time";
+  import { createLoadGuard } from "../lib/utils/loadGuard";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import DetailHeaderSkeleton from "../lib/components/DetailHeaderSkeleton.svelte";
   import { language } from "../lib/stores/settings";
   import { t } from "../lib/i18n";
 
@@ -16,20 +18,36 @@
   // instead of surfacing its own error state (same pattern as detail-page "related" rows).
   let credits = $state<SearchResult[] | null>(null);
 
-  async function load(personId: string) {
-    person = null;
-    error = "";
-    credits = null;
+  const guard = createLoadGuard();
+
+  async function loadPerson(personId: number, token: number) {
     try {
-      person = await fetchPerson(Number(personId));
+      const result = await fetchPerson(personId);
+      if (!guard.isCurrent(token)) return;
+      person = result;
     } catch (e) {
+      if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
     }
+  }
+
+  async function loadCredits(personId: number, token: number) {
     try {
-      credits = await fetchPersonCredits(Number(personId));
+      const result = await fetchPersonCredits(personId);
+      if (!guard.isCurrent(token)) return;
+      credits = result;
     } catch {
+      if (!guard.isCurrent(token)) return;
       credits = null;
     }
+  }
+
+  function load(personId: string) {
+    const token = guard.next();
+    error = "";
+    const id = Number(personId);
+    loadPerson(id, token);
+    loadCredits(id, token);
   }
 
   $effect(() => {
@@ -41,7 +59,7 @@
   {#if error}
     <StateMessage variant="error" text={error} />
   {:else if !person}
-    <StateMessage variant="loading" text={$t("common.pageLoading")} />
+    <DetailHeaderSkeleton showActions={false} />
   {:else}
     <div class="row gap-l wrap detail-head">
       <div class="poster">

@@ -199,6 +199,41 @@ p {
   display: block;
 }
 
+.skeleton {
+  background: var(--border);
+  border-radius: var(--radius-s);
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+  height: 0.9em;
+  border-radius: var(--radius-s);
+}
+
+.skeleton-line-title {
+  height: 1.5em;
+  width: 60%;
+}
+
+.skeleton-line-short {
+  width: 50%;
+}
+
+@keyframes skeleton-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);

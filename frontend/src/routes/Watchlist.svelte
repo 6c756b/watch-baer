@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { navigate } from "../lib/router";
+  import { navigate, currentPath, currentSearch } from "../lib/router";
   import { apiErrorMessage } from "../lib/api/errors";
   import {
     fetchShows, fetchMovies, fetchGenres,
@@ -11,8 +11,11 @@
   import FilterBar from "../lib/components/FilterBar.svelte";
   import LibraryCard from "../lib/components/LibraryCard.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import SkeletonGrid from "../lib/components/SkeletonGrid.svelte";
   import ConfirmDialog from "../lib/components/ConfirmDialog.svelte";
   import { showCollectionStatus, movieCollectionStatus } from "../lib/utils/collectionStatus";
+  import { createLoadGuard } from "../lib/utils/loadGuard";
+  import { browseContext } from "../lib/stores/browseContext";
   import { t } from "../lib/i18n";
 
   type WatchlistType = "shows" | "movies";
@@ -44,6 +47,8 @@
   let genreOptions = $state<string[]>([]);
   let error = $state("");
 
+  const guard = createLoadGuard();
+
   const sortOptions = $derived([
     { value: "listed", label: $t("watchlist.sort.added") },
     { value: "title", label: $t("library.sort.title") },
@@ -56,14 +61,20 @@
   }
 
   async function load() {
+    const token = guard.next();
     error = "";
     try {
       if (type === "shows") {
-        shows = await fetchShows(filters);
+        const result = await fetchShows(filters);
+        if (!guard.isCurrent(token)) return;
+        shows = result;
       } else {
-        movies = await fetchMovies(filters);
+        const result = await fetchMovies(filters);
+        if (!guard.isCurrent(token)) return;
+        movies = result;
       }
     } catch (e) {
+      if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
     }
   }
@@ -98,8 +109,6 @@
     if (type === next) return;
     type = next;
     filters = { sort: "listed", dir: "", watchlistOnly: true };
-    shows = null;
-    movies = null;
     loadGenres();
   }
 
@@ -127,6 +136,15 @@
   }
 
   const items = $derived(type === "shows" ? shows : movies);
+
+  $effect(() => {
+    if (items) {
+      browseContext.set({
+        sourcePath: $currentPath + $currentSearch,
+        items: items.map((item) => ({ type: type === "shows" ? "show" : "movie", id: item.id })),
+      });
+    }
+  });
 </script>
 
 <div class="container stack gap-l page">
@@ -148,7 +166,7 @@
   {#if error}
     <StateMessage variant="error" text={error} />
   {:else if items === null}
-    <StateMessage variant="loading" text={$t("common.pageLoading")} />
+    <SkeletonGrid />
   {:else if items.length === 0}
     <StateMessage variant="empty" text={$t("watchlist.empty")} icon="watchlist-empty-raccoon.png" />
   {:else}

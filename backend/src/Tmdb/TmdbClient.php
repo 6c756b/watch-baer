@@ -77,16 +77,50 @@ final class TmdbClient
     }
 
     /**
-     * Fetches localized episode titles for multiple seasons in one go (one request per
-     * season returns all episodes in it).
+     * Batched equivalent of getShowDetails()/getMovieDetails() -- same append_to_response
+     * params and flattened 'certification' field, just fetched concurrently for many ids at
+     * once via runBatch() instead of one singleRequest() per id. Used by fullSync() so a
+     * library-wide sync doesn't pay for N round-trips in sequence.
      *
-     * @param int[] $seasonNumbers
+     * @param int[] $tmdbIds
+     * @param 'tv'|'movie' $mediaType
+     * @return array<int, array> raw TMDB payloads, keyed by id
+     */
+    public function getManyRawDetails(array $tmdbIds, string $mediaType, string $locale, int $concurrency = 8): array
+    {
+        if (!$this->isConfigured() || $tmdbIds === []) {
+            return [];
+        }
+
+        $appendToResponse = $mediaType === 'tv' ? 'content_ratings,external_ids' : 'release_dates';
+        $results = [];
+        foreach (array_chunk(array_unique($tmdbIds), $concurrency) as $batch) {
+            $urls = [];
+            foreach ($batch as $id) {
+                $urls[$id] = self::API_BASE . "/{$mediaType}/{$id}?"
+                    . $this->query(['language' => $locale, 'append_to_response' => $appendToResponse]);
+            }
+            $this->runBatch($urls, $results, function (array $data) use ($mediaType) {
+                $data['certification'] = $mediaType === 'tv'
+                    ? self::extractShowCertification($data)
+                    : self::extractMovieCertification($data);
+                return $data;
+            });
+        }
+        return $results;
+    }
+
+    /**
+     * Extracts episode titles out of an already-fetched getManySeasons() result -- a pure
+     * extraction, no TMDB call of its own. Episode titles and season overviews both live in
+     * the same /tv/{id}/season/{n} payload, so callers needing both fetch once via
+     * getManySeasons() and run both extractors over the same result instead of fetching twice.
+     *
+     * @param array<int, array> $seasons getManySeasons()'s result
      * @return array<int, array<int, string>> [season => [episode number => title]]
      */
-    public function getManySeasonEpisodeTitles(int $tmdbId, array $seasonNumbers, string $locale, int $concurrency = 8): array
+    public static function extractEpisodeTitles(array $seasons): array
     {
-        $seasons = $this->getManySeasons($tmdbId, $seasonNumbers, $locale, $concurrency);
-
         $results = [];
         foreach ($seasons as $number => $season) {
             $titles = [];
@@ -104,15 +138,14 @@ final class TmdbClient
     }
 
     /**
-     * Fetches localized season overviews (descriptions) for multiple seasons in one go.
+     * Extracts season overviews out of an already-fetched getManySeasons() result -- see
+     * extractEpisodeTitles()'s docblock for why this doesn't fetch on its own.
      *
-     * @param int[] $seasonNumbers
+     * @param array<int, array> $seasons getManySeasons()'s result
      * @return array<int, string> [season number => overview]
      */
-    public function getManySeasonOverviews(int $tmdbId, array $seasonNumbers, string $locale, int $concurrency = 8): array
+    public static function extractSeasonOverviews(array $seasons): array
     {
-        $seasons = $this->getManySeasons($tmdbId, $seasonNumbers, $locale, $concurrency);
-
         $results = [];
         foreach ($seasons as $number => $season) {
             $overview = trim($season['overview'] ?? '');
@@ -342,13 +375,16 @@ final class TmdbClient
 
     /**
      * Fetches every URL in $urlsByKey concurrently, decodes each successful (2xx) JSON
-     * response, applies $mapper to it, and stores the result under the matching key.
-     * Failed requests are simply omitted from $results.
+     * response, applies $mapper to it, and stores the result under the matching key. A 429
+     * (rate limit) or 5xx (transient server error) gets one retry after a short backoff
+     * instead of being dropped outright -- a genuine 404 etc. is left alone, that means the
+     * id doesn't exist, not "try again". Still-failed requests after the retry are omitted
+     * from $results.
      *
      * @param array<int|string, string> $urlsByKey
      * @param array<int|string, mixed> $results
      */
-    private function runBatch(array $urlsByKey, array &$results, callable $mapper): void
+    private function runBatch(array $urlsByKey, array &$results, callable $mapper, int $attempt = 1): void
     {
         $multi = curl_multi_init();
         $handles = [];
@@ -373,14 +409,22 @@ final class TmdbClient
             }
         } while ($running > 0);
 
+        $retryUrls = [];
         foreach ($handles as $key => $ch) {
             $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             if ($status >= 200 && $status < 300) {
                 $data = json_decode(curl_multi_getcontent($ch), true) ?? [];
                 $results[$key] = $mapper($data);
+            } elseif ($attempt === 1 && ($status === 429 || $status >= 500)) {
+                $retryUrls[$key] = $urlsByKey[$key];
             }
             curl_multi_remove_handle($multi, $ch);
         }
         curl_multi_close($multi);
+
+        if ($retryUrls !== []) {
+            usleep(500_000);
+            $this->runBatch($retryUrls, $results, $mapper, $attempt + 1);
+        }
     }
 }

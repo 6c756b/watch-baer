@@ -11,13 +11,17 @@
   import { formatAirDate, formatRelativeTime, formatRuntime } from "../lib/utils/time";
   import { translateGenre } from "../lib/utils/genres";
   import { translateStatus } from "../lib/utils/status";
+  import { createLoadGuard } from "../lib/utils/loadGuard";
   import RatingWidget from "../lib/components/RatingWidget.svelte";
+  import DetailMetaLine from "../lib/components/DetailMetaLine.svelte";
   import NoteModal from "../lib/components/NoteModal.svelte";
   import WatchProvidersModal from "../lib/components/WatchProvidersModal.svelte";
   import EpisodeList from "../lib/components/EpisodeList.svelte";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import CastRow from "../lib/components/CastRow.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
+  import DetailHeaderSkeleton from "../lib/components/DetailHeaderSkeleton.svelte";
+  import DetailNavRow from "../lib/components/DetailNavRow.svelte";
   import ConfirmDialog from "../lib/components/ConfirmDialog.svelte";
   import { language } from "../lib/stores/settings";
   import { toasts } from "../lib/stores/toast";
@@ -41,6 +45,8 @@
   let providers = $state<WatchProviders | null>(null);
   let keywords = $state<Keyword[] | null>(null);
 
+  const guard = createLoadGuard();
+
   // TMDB-style single meta line, see MovieDetail.svelte's identical treatment.
   let metaLine = $derived(
     [
@@ -54,46 +60,71 @@
       .join(" • "),
   );
 
-  async function load(showId: string) {
-    show = null;
-    error = "";
-    related = null;
-    cast = null;
-    providers = null;
-    keywords = null;
+  async function loadShow(id: number, token: number) {
     try {
-      show = await fetchShowDetail(Number(showId));
+      const result = await fetchShowDetail(id);
+      if (!guard.isCurrent(token)) return;
+      show = result;
     } catch (e) {
+      if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
     }
-    try {
-      cast = await fetchShowCast(Number(showId));
-    } catch {
-      cast = null;
-    }
-    try {
-      related = await fetchRelatedShows(Number(showId));
-    } catch {
-      related = null;
-    }
-    try {
-      providers = await fetchShowWatchProviders(Number(showId));
-    } catch {
-      providers = null;
-    }
-    try {
-      keywords = await fetchShowKeywords(Number(showId));
-    } catch {
-      keywords = null;
-    }
+  }
+
+  async function loadCast(id: number, token: number) {
+    const result = await fetchShowCast(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    cast = result;
+  }
+
+  async function loadRelated(id: number, token: number) {
+    const result = await fetchRelatedShows(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    related = result;
+  }
+
+  async function loadProviders(id: number, token: number) {
+    const result = await fetchShowWatchProviders(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    providers = result;
+  }
+
+  async function loadKeywords(id: number, token: number) {
+    const result = await fetchShowKeywords(id).catch(() => null);
+    if (!guard.isCurrent(token)) return;
+    keywords = result;
+  }
+
+  // None of these five depend on each other -- fired independently instead of gated behind a
+  // single Promise.allSettled, so the header can paint as soon as the primary show fetch
+  // resolves instead of waiting for the slowest of the five (cast/related/providers/keywords
+  // proxy to TMDB and can take noticeably longer than the local show lookup).
+  async function load(showId: string) {
+    const token = guard.next();
+    error = "";
+    const id = Number(showId);
+    // Each loadX() commits its own field as soon as ITS OWN fetch resolves (that's what lets
+    // the header paint early) -- Promise.all here only makes `load()` itself resolve once
+    // everything has settled, for callers that need to know the whole page is up to date
+    // (e.g. handleAddToLibrary() below awaits a full reload before clearing its pending state).
+    await Promise.all([
+      loadShow(id, token),
+      loadCast(id, token),
+      loadRelated(id, token),
+      loadProviders(id, token),
+      loadKeywords(id, token),
+    ]);
   }
 
   /** Re-fetches the show in place (no `show = null` reset) after an episode/season watch
    *  mutation, so the progress summary card reflects it without flashing the whole page back
    *  to a loading state and collapsing the episode list's expanded/pending state. */
   async function refreshProgress() {
+    const token = guard.next();
     try {
-      show = await fetchShowDetail(Number(id));
+      const result = await fetchShowDetail(Number(id));
+      if (!guard.isCurrent(token)) return;
+      show = result;
     } catch {
       // The episode list itself already reported success/failure for the mutation --
       // a failed background refresh just leaves the progress card slightly stale until
@@ -190,10 +221,11 @@
 <svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
 
 <div class="container stack gap-l page">
+  <DetailNavRow type="show" id={Number(id)} />
   {#if error}
     <StateMessage variant="error" text={error} />
   {:else if !show}
-    <StateMessage variant="loading" text={$t("common.pageLoading")} />
+    <DetailHeaderSkeleton />
   {:else}
     <div class="row gap-l wrap detail-head">
       <div class="poster">
@@ -294,28 +326,16 @@
           </div>
         </div>
         {#if show.note}<p class="text-muted note-preview">{show.note}</p>{/if}
-        {#if show.voteAverage || metaLine}
-          <p class="row gap-xs wrap meta-line">
-            {#if show.voteAverage}
-              <span class="row gap-xs tmdb-rating">
-                <span class="tmdb-rating-star">★</span>
-                <span class="tmdb-rating-value">{show.voteAverage.toFixed(1)}</span>
-                {#if show.voteCount}<span class="text-muted text-sm">({show.voteCount})</span>{/if}
-              </span>
-            {/if}
-            {#if show.voteAverage && metaLine}<span class="text-muted">•</span>{/if}
-            {#if metaLine}<span class="text-muted">{metaLine}</span>{/if}
-          </p>
-        {/if}
+        <DetailMetaLine voteAverage={show.voteAverage} voteCount={show.voteCount} {metaLine} />
         <p>{show.overview}</p>
+
+        <RatingWidget itemType="show" id={show.id} bind:rating={show.rating} />
 
         {#if keywords && keywords.length > 0}
           <p class="row gap-xs wrap">
             {#each keywords as kw (kw.id)}<span class="badge">{kw.name}</span>{/each}
           </p>
         {/if}
-
-        <RatingWidget itemType="show" id={show.id} bind:rating={show.rating} />
       </div>
     </div>
 
@@ -439,38 +459,9 @@
     border-top: 1px solid var(--border);
   }
 
-  .tmdb-rating {
-    align-items: baseline;
-  }
-
-  .meta-line {
-    font-size: 0.9rem;
-  }
-
   .episodes-progress {
     font-size: 0.9rem;
     font-weight: 400;
-  }
-
-  .tmdb-rating-star {
-    font-size: 1.3rem;
-    line-height: 1;
-    color: #a16207;
-  }
-
-  .tmdb-rating-value {
-    font-size: 1.15rem;
-    font-weight: 700;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .tmdb-rating-star {
-      color: #fbbf24;
-    }
-  }
-
-  :root[data-theme="dark"] .tmdb-rating-star {
-    color: #fbbf24;
   }
 
   @media (max-width: 640px) {

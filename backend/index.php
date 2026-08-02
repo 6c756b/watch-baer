@@ -51,8 +51,16 @@ function parseLibraryFilters(Request $request): array
     return $filters;
 }
 
+// A single-user, password-protected app opened as a homescreen webapp -- a session-only
+// cookie (no lifetime) gets discarded whenever iOS/Android fully closes the standalone app
+// instead of just backgrounding it, forcing a fresh login far more often than in a normal
+// browser tab. 30 days matches typical "remember me" duration; gc_maxlifetime (PHP's default
+// is 1440s = 24 minutes) must be raised to match, or the server-side session file expires
+// long before the cookie does.
+$sessionLifetimeSeconds = 60 * 60 * 24 * 30;
+ini_set('session.gc_maxlifetime', (string) $sessionLifetimeSeconds);
 session_set_cookie_params([
-    'lifetime' => 0,
+    'lifetime' => $sessionLifetimeSeconds,
     'path' => '/',
     'httponly' => true,
     'samesite' => 'Lax',
@@ -257,7 +265,7 @@ $router->get('/shows/:id', function (Request $request, array $params) {
     $show = (new ShowRepository())->findOne($id, $language);
     if (!$show) {
         // Not synced yet -- e.g. a Recommendations/Trending/Related click. Falls back to a
-        // live, non-persisting Trakt+TMDB fetch instead of 404ing; nothing is written to the
+        // live, non-persisting TMDB fetch instead of 404ing; nothing is written to the
         // DB until the user explicitly watchlists/watches it.
         $show = (new SyncService())->previewShow($id);
     }
