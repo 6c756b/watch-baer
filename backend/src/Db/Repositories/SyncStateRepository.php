@@ -27,6 +27,17 @@ final class SyncStateRepository
         return $stmt->rowCount() > 0;
     }
 
+    /** Whether $resource currently holds a fresh lock (see tryStartRunning()). */
+    public function isRunning(string $resource): bool
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT 1 FROM sync_state
+             WHERE resource = :resource AND status = "running" AND updated_at >= NOW() - INTERVAL :stale_minutes MINUTE'
+        );
+        $stmt->execute(['resource' => $resource, 'stale_minutes' => self::STALE_LOCK_MINUTES]);
+        return $stmt->fetchColumn() !== false;
+    }
+
     public function markIdle(string $resource, ?string $warning = null): void
     {
         Database::pdo()->prepare(

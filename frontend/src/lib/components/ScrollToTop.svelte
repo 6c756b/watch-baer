@@ -43,7 +43,8 @@
       display: flex;
       position: fixed;
       right: var(--space-m);
-      bottom: var(--space-l);
+      /* Clears the fixed bottom tab bar (App.svelte) instead of sitting underneath it. */
+      bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + var(--space-s));
       z-index: 50;
       align-items: center;
       justify-content: center;

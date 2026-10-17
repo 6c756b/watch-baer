@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { fetchMovieDetail, markMovieWatched, type MovieListItem } from "../lib/api/library";
+  import { fetchMovieDetail, refreshMovie, markMovieWatched, type MovieListItem } from "../lib/api/library";
   import { addToWatchlist, removeFromWatchlist } from "../lib/api/watchlist";
+  import { setStreaming, unsetStreaming } from "../lib/api/streaming";
   import { addToCollection, removeFromCollection } from "../lib/api/collection";
   import { fetchRelatedMovies, type SearchResult } from "../lib/api/search";
   import { fetchMovieCast, type CastMember } from "../lib/api/people";
@@ -17,6 +18,7 @@
   import DetailMetaLine from "../lib/components/DetailMetaLine.svelte";
   import NoteModal from "../lib/components/NoteModal.svelte";
   import WatchProvidersModal from "../lib/components/WatchProvidersModal.svelte";
+  import MyProviders from "../lib/components/MyProviders.svelte";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import CastRow from "../lib/components/CastRow.svelte";
   import StateMessage from "../lib/components/StateMessage.svelte";
@@ -32,6 +34,7 @@
   let error = $state("");
   let markWatchedPending = $state(false);
   let watchlistPending = $state(false);
+  let streamingPending = $state(false);
   let collectionPending = $state(false);
   let menuOpen = $state(false);
   let menuRef: HTMLDivElement | undefined = $state();
@@ -41,7 +44,8 @@
   // instead of surfacing its own error state.
   let related = $state<SearchResult[] | null>(null);
   let cast = $state<CastMember[] | null>(null);
-  let providers = $state<WatchProviders | null>(null);
+  // undefined while loading (MyProviders waits for it), null when TMDB has no offers here.
+  let providers = $state<WatchProviders | null | undefined>(undefined);
   let keywords = $state<Keyword[] | null>(null);
   let collectionDetail = $state<TmdbCollectionDetail | null>(null);
 
@@ -67,6 +71,7 @@
       const result = await fetchMovieDetail(id);
       if (!guard.isCurrent(token)) return;
       movie = result;
+      if (result.inLibrary) refreshMetadata(id, token);
     } catch (e) {
       if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
@@ -88,6 +93,16 @@
     }
   }
 
+  /** See ShowDetail.svelte's refreshMetadata(): paint from cache, swap in fresh metadata only
+   *  if the backend actually re-fetched it (cache older than a day). */
+  async function refreshMetadata(id: number, token: number) {
+    const { refreshed } = await refreshMovie(id).catch(() => ({ refreshed: false }));
+    if (!refreshed || !guard.isCurrent(token)) return;
+    const result = await fetchMovieDetail(id).catch(() => null);
+    if (!result || !guard.isCurrent(token)) return;
+    movie = result;
+  }
+
   async function loadCast(id: number, token: number) {
     const result = await fetchMovieCast(id).catch(() => null);
     if (!guard.isCurrent(token)) return;
@@ -101,6 +116,7 @@
   }
 
   async function loadProviders(id: number, token: number) {
+    providers = undefined;
     const result = await fetchMovieWatchProviders(id).catch(() => null);
     if (!guard.isCurrent(token)) return;
     providers = result;
@@ -124,7 +140,7 @@
     // Each loadX() commits its own field as soon as ITS OWN fetch resolves (that's what lets
     // the header paint early) -- Promise.all here only makes `load()` itself resolve once
     // everything has settled, for any future caller that needs to know the whole page is up
-    // to date (see ShowDetail.svelte's identical pattern, used by its handleAddToLibrary()).
+    // to date (see ShowDetail.svelte's identical pattern).
     await Promise.all([
       loadMovie(id, token),
       loadCast(id, token),
@@ -140,6 +156,8 @@
     try {
       await markMovieWatched(movie.id);
       movie.watchedAt = new Date().toISOString();
+      // Mirrors the server: a watched movie leaves the watchlist.
+      movie.onWatchlist = false;
       toasts.push($t("continueWatching.markWatchedSuccess"), "success");
     } catch (e) {
       toasts.push(apiErrorMessage(e, "detail.markWatchedError", $t), "error");
@@ -170,6 +188,27 @@
   }
 
   /** No confirm dialog, same reasoning as handleToggleWatchlist(). */
+  /** The manual "I can watch this via streaming" flag, same watchlist rule as the collection. */
+  async function handleToggleStreaming() {
+    if (!movie) return;
+    const wasStreaming = movie.streaming;
+    streamingPending = true;
+    try {
+      if (wasStreaming) {
+        await unsetStreaming("movie", movie.id);
+      } else {
+        await setStreaming("movie", movie.id);
+      }
+      movie.streaming = !wasStreaming;
+      if (!wasStreaming && !movie.watchedAt) movie.onWatchlist = true;
+      toasts.push($t(wasStreaming ? "streaming.removeSuccess" : "streaming.addSuccess"), "success");
+    } catch (e) {
+      toasts.push(apiErrorMessage(e, "common.actionError", $t), "error");
+    } finally {
+      streamingPending = false;
+    }
+  }
+
   async function handleToggleCollection() {
     if (!movie) return;
     const wasInCollection = movie.inCollection;
@@ -181,6 +220,8 @@
         await addToCollection(movie.id);
       }
       movie.inCollection = !wasInCollection;
+      // Mirrors the server: an unwatched movie you own goes onto the watchlist.
+      if (!wasInCollection && !movie.watchedAt) movie.onWatchlist = true;
       toasts.push($t(wasInCollection ? "collection.removeSuccess" : "collection.addSuccess"), "success");
     } catch (e) {
       toasts.push(apiErrorMessage(e, wasInCollection ? "collection.removeError" : "collection.addError", $t), "error");
@@ -278,16 +319,42 @@
         </div>
         {#if movie.note}<p class="text-muted note-preview">{movie.note}</p>{/if}
         <DetailMetaLine voteAverage={movie.voteAverage} voteCount={movie.voteCount} {metaLine} />
+        <MyProviders {providers} separator={false} onOpen={() => (watchProvidersModalOpen = true)} />
         <p>{movie.overview}</p>
 
         <div class="row gap-s wrap">
           <RatingWidget itemType="movie" id={movie.id} bind:rating={movie.rating} />
-          <button type="button" class="btn btn-secondary btn-sm" disabled={watchlistPending} onclick={handleToggleWatchlist}>
-            {movie.onWatchlist ? $t("watchlist.remove") : $t("watchlist.add")}
+          <!-- Toggles: fixed label, green while it applies (same pattern as the streaming one). -->
+          <button
+            type="button"
+            class="btn btn-sm {movie.onWatchlist ? 'btn-primary' : 'btn-secondary'}"
+            aria-pressed={movie.onWatchlist}
+            disabled={watchlistPending}
+            onclick={handleToggleWatchlist}
+          >
+            {$t("watchlist.toggle")}
           </button>
-          <button type="button" class="btn btn-secondary btn-sm" disabled={collectionPending} onclick={handleToggleCollection}>
-            {movie.inCollection ? $t("collection.remove") : $t("collection.add")}
-          </button>
+          <!-- Owning/streaming only matters for what's still to watch, a watched movie loses both. -->
+          {#if !movie.watchedAt}
+            <button
+              type="button"
+              class="btn btn-sm {movie.inCollection ? 'btn-primary' : 'btn-secondary'}"
+              aria-pressed={movie.inCollection}
+              disabled={collectionPending}
+              onclick={handleToggleCollection}
+            >
+              {$t("collection.toggle")}
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm {movie.streaming ? 'btn-primary' : 'btn-secondary'}"
+              aria-pressed={movie.streaming}
+              disabled={streamingPending}
+              onclick={handleToggleStreaming}
+            >
+              {$t("streaming.toggle")}
+            </button>
+          {/if}
           {#if movie.watchedAt}
             <span class="badge">{$t("detail.watched")}</span>
           {:else}
@@ -343,7 +410,7 @@
     />
     <WatchProvidersModal
       open={watchProvidersModalOpen}
-      {providers}
+      providers={providers ?? null}
       onClose={() => (watchProvidersModalOpen = false)}
     />
   {/if}

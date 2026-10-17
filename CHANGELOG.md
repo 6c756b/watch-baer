@@ -5,7 +5,71 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.0] - 2026-10-17
+
+### Added
+
+- **Navigation split by type: Shows · Movies · Search · Settings.** Each type gets the structure
+  that fits it, as tabs inside its section:
+  - *Shows*: Continue Watching (start page) / Watchlist / Waiting / Finished / All. *Waiting*
+    means caught up on a show that's still running, *Finished* caught up on an ended one, based on
+    your own progress rather than TMDB's status alone. Shows you canceled yourself only appear
+    under All.
+  - *Movies*: Watchlist / Watched / All.
+  Old `/watchlist` and `/library` links redirect to the matching tab.
+- **The watchlist manages itself.** It now means "want to see, not started yet": the first
+  watched episode or marking a movie watched takes a title off it (unmarking every episode of a
+  show puts it back), and marking an unwatched title as owned or streamable puts it on.
+- **"I can stream this"** — a manual per-title flag on show and movie pages, independent of the
+  TMDB provider data. Together with the collection it makes a title *available*: every list tab
+  except Continue Watching filters by All / Available / Not available, and available titles get a
+  green-tinted card everywhere, Continue Watching included (replacing the dog-ear badge). Requires migration `014_streaming_and_watchlist_cleanup.sql`, which also
+  moves the existing data to the new watchlist meaning.
+- **Owned and streamable only cover what's left to watch.** A fully watched season leaves the
+  collection, a watched movie loses its collection and streaming marks, and a finished ended show
+  its streaming mark, so Finished/Watched cards are never tinted. The orange "newer season not
+  owned" badge is gone with it. Requires migration `015_prune_watched_availability.sql` to clean
+  up existing data.
+- **My streaming services** — pick your own subscriptions (Netflix, Prime Video, Apple TV,
+  MagentaTV, …) in Settings. Show and movie pages then display their names when a title is
+  included with one of them (flatrate or free, not rent/buy), or a subtle "Not on your services"
+  hint; clicking opens the "Where to watch" dialog, which now also lists free/ad-supported offers.
+  Requires migration `013_streaming_providers.sql`.
+
+### Changed
+
+- List tabs load a slim card payload (title, poster, meta, progress, availability) instead of
+  every detail field, overview text included: about 80% smaller responses (151 watched movies:
+  206 KB → 37 KB, ~66 KB → ~7 KB gzipped).
+- Continue Watching cards show a watched-episodes bar like the other show cards instead of the
+  "+N / mark watched" chip; episodes are marked on the show's own page.
+- "Add to library" is gone, adding a show to the watchlist covers it (the episode list is
+  available right away). Library and Watchlist pages are replaced by the tabs above, the
+  "Collection only" and "Not started only" filter checkboxes by the availability filter.
+- **No more daily full sync.** The first visit of the day used to re-fetch every show and movie
+  from TMDB (about a minute on a large library) whenever the nightly cron hadn't run. Metadata
+  now refreshes per item instead: opening a show/movie re-fetches it in the background if its
+  data is over a day old (the page paints from cache immediately), and the app refreshes due items
+  in small silent batches on start and when it returns to the foreground — running shows and
+  unreleased movies daily, ended shows and released movies monthly. The cron job is now optional.
+  Requires migration `012_synced_at.sql`.
+
+### Fixed
+
+- "Reset filters" on the watchlist dropped the watchlist restriction and showed library items.
+- Continue Watching listed shows you had never started ("Last watched: never") — every show
+  only on the watchlist or added to the library qualified as soon as an episode had aired. It
+  now only shows titles with at least one watched episode.
+- A running sync no longer freezes the rest of the app on loading skeletons. PHP's session file
+  lock serialized every request behind it; protected routes now release the session right after
+  the auth check.
+
+- The new mobile bottom tab bar (0.7.0) was still too small and hard to hit reliably — bar
+  height, icons, and label text all sized up (icons doubled to 40px, bar height more than
+  doubled to 120px, labels to 0.8rem).
+- Toasts and the scroll-to-top button sat behind the new bottom tab bar and
+  got blocked by it instead of floating above it — both now clear it via a shared
+  `--bottom-nav-height` spacing variable, so the two stay in sync if the bar's height changes again.
 
 ## [0.7.0] - 2026-08-02
 

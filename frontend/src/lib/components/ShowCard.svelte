@@ -5,33 +5,17 @@
   import { t } from "../i18n";
   import { language } from "../stores/settings";
 
-  let { item, marking = false, onMarkWatched }: {
-    item: ContinueWatchingItem;
-    marking?: boolean;
-    onMarkWatched: (item: ContinueWatchingItem) => void;
-  } = $props();
+  let { item }: { item: ContinueWatchingItem } = $props();
+
+  const progressPct = $derived(item.aired > 0 ? Math.round((item.completed / item.aired) * 100) : 0);
 
   const episodeLabel = $derived(
     `S${String(item.nextEpisode.season).padStart(2, "0")}E${String(item.nextEpisode.number).padStart(2, "0")}`
   );
 </script>
 
-<article class="card stack gap-s show-card">
-  <button
-    type="button"
-    class="poster-badge mark-watched-chip"
-    onclick={() => onMarkWatched(item)}
-    disabled={marking}
-    aria-label={$t("continueWatching.markWatched")}
-    title={$t("continueWatching.markWatched")}
-  >
-    {#if item.newEpisodesCount > 1}
-      <span class="chip-count">+{item.newEpisodesCount}</span>
-    {/if}
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M6 12l5 5L22 6" />
-    </svg>
-  </button>
+<!-- Episodes are marked watched on the show's own page, the card only shows where you are. -->
+<article class="card stack gap-s show-card" class:card-available={item.available} title={item.available ? $t("availability.available") : undefined}>
   <a href="/show/{item.id}" use:link class="show-card-link stack gap-s">
     <div class="poster">
       {#if item.posterUrl}
@@ -49,13 +33,15 @@
       <p class="text-muted text-sm last-watched">
         {$t("continueWatching.lastWatched", { time: formatRelativeTime(item.lastWatchedAt, $language) })}
       </p>
+      <div class="progress-track">
+        <div class="progress-fill" style="width: {progressPct}%;"></div>
+      </div>
     </div>
   </a>
 </article>
 
 <style>
   .show-card {
-    position: relative;
     padding: 0;
     overflow: hidden;
   }
@@ -72,7 +58,7 @@
   }
 
   .show-card-info {
-    padding-inline: var(--space-m);
+    padding: 0 var(--space-m) var(--space-m);
     flex: 1;
   }
 
@@ -88,10 +74,6 @@
   }
 
   .poster {
-    /* No position here: it must stay a plain in-flow (non-positioned) box, otherwise it
-       paints above the earlier-in-DOM absolute-positioned .poster-badge sibling instead of
-       below it (CSS stacking order among position:auto siblings follows tree order, not
-       source-order intuition). */
     width: auto;
     aspect-ratio: 2 / 3;
     background: var(--border);
@@ -112,41 +94,6 @@
     justify-content: center;
     text-align: center;
     padding: var(--space-m);
-  }
-
-  .poster-badge {
-    background: var(--primary);
-  }
-
-  /* Two rows in one badge: the new-episodes count on top, the mark-watched action
-     below -- replaces the separate +N badge and the full-width button underneath. */
-  .mark-watched-chip {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-    padding: var(--space-xs) var(--space-s);
-    border: none;
-    border-radius: var(--radius-s);
-    cursor: pointer;
-    font: inherit;
-    line-height: 1;
-    transition: opacity var(--transition-fast) ease;
-  }
-
-  .mark-watched-chip:disabled {
-    opacity: 0.6;
-    cursor: default;
-  }
-
-  .chip-count {
-    font-size: 0.7rem;
-    font-weight: 600;
-  }
-
-  .mark-watched-chip svg {
-    width: 14px;
-    height: 14px;
   }
 
   /* 455px, not the usual 640px breakpoint: the shared .grid (minmax(200px, 1fr), 24px gap,

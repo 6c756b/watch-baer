@@ -30,6 +30,14 @@ final class ProgressRepository
         $stmt->execute($row);
     }
 
+    /** Watched episode count, 0 for a show without a progress row yet. */
+    public function getCompleted(int $showTmdbId): int
+    {
+        $stmt = Database::pdo()->prepare('SELECT completed FROM show_progress WHERE show_tmdb_id = :id');
+        $stmt->execute(['id' => $showTmdbId]);
+        return (int) $stmt->fetchColumn();
+    }
+
     /** @param int[] $showTmdbIds @return int[] the subset with any watched progress */
     public function watchedShowIds(array $showTmdbIds): array
     {

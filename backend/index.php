@@ -8,6 +8,7 @@ use WatchBaer\Auth\AppAuth;
 use WatchBaer\Db\Repositories\MovieRepository;
 use WatchBaer\Db\Repositories\NotesRepository;
 use WatchBaer\Db\Repositories\SettingsRepository;
+use WatchBaer\Db\Repositories\ProgressRepository;
 use WatchBaer\Db\Repositories\ShowRepository;
 use WatchBaer\Db\Repositories\SyncStateRepository;
 use WatchBaer\Http\Request;
@@ -41,11 +42,16 @@ function parseLibraryFilters(Request $request): array
     if (!empty($q['search'])) {
         $filters['search'] = $q['search'];
     }
-    if (!empty($q['watchlist'])) {
-        $filters['watchlist_only'] = true;
+    // Base set: 'watchlist' | 'watched' (movies only) | 'all' (default).
+    if (in_array($q['view'] ?? null, ['watchlist', 'watched', 'all'], true)) {
+        $filters['view'] = $q['view'];
     }
-    if (!empty($q['collection'])) {
-        $filters['collection_only'] = true;
+    if (in_array($q['progress'] ?? null, ShowRepository::PROGRESS_FILTERS, true)) {
+        $filters['progress'] = $q['progress'];
+    }
+    // Owned or flagged as streamable: 'yes' / 'no'.
+    if (in_array($q['available'] ?? null, ['yes', 'no'], true)) {
+        $filters['available'] = $q['available'];
     }
 
     return $filters;
@@ -103,6 +109,11 @@ $router->post('/sync/full', function () {
     Response::json($result);
 });
 
+$router->post('/sync/background', function () {
+    AppAuth::requireAuth();
+    Response::json((new SyncService())->backgroundRefresh());
+});
+
 $router->get('/sync/status', function () {
     AppAuth::requireAuth();
     Response::json((new SyncStateRepository())->all());
@@ -111,11 +122,7 @@ $router->get('/sync/status', function () {
 $router->get('/continue-watching', function (Request $request) {
     AppAuth::requireAuth();
     $sort = $request->query['sort'] ?? 'new';
-    $builder = new ContinueWatchingBuilder();
-    Response::json([
-        'items' => $builder->build($sort),
-        'stale' => $builder->isStale(),
-    ]);
+    Response::json(['items' => (new ContinueWatchingBuilder())->build($sort)]);
 });
 
 $router->post('/watch/episode', function (Request $request) {
@@ -187,10 +194,9 @@ $router->post('/shows/:id/unhide', function (Request $request, array $params) {
     Response::noContent();
 });
 
-$router->post('/shows/:id/add', function (Request $request, array $params) {
+$router->post('/shows/:id/refresh', function (Request $request, array $params) {
     AppAuth::requireAuth();
-    (new SyncService())->addShowToLibrary((int) $params['id']);
-    Response::noContent();
+    Response::json(['refreshed' => (new SyncService())->refreshIfStale('show', (int) $params['id'])]);
 });
 
 $router->get('/shows/:id/season-shape', function (Request $request, array $params) {
@@ -284,6 +290,11 @@ $router->get('/movies', function (Request $request) {
     Response::json((new MovieRepository())->search($filters, $sort, $dir, $language));
 });
 
+$router->post('/movies/:id/refresh', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    Response::json(['refreshed' => (new SyncService())->refreshIfStale('movie', (int) $params['id'])]);
+});
+
 $router->get('/movies/:id', function (Request $request, array $params) {
     AppAuth::requireAuth();
     $id = (int) $params['id'];
@@ -301,11 +312,10 @@ $router->get('/movies/:id', function (Request $request, array $params) {
 $router->get('/genres', function (Request $request) {
     AppAuth::requireAuth();
     $type = $request->query['type'] ?? 'shows';
-    $watchlistOnly = !empty($request->query['watchlist']);
-    $collectionOnly = !empty($request->query['collection']);
+    $view = $request->query['view'] ?? 'all';
     $genres = $type === 'movies'
-        ? (new MovieRepository())->distinctGenres($watchlistOnly, $collectionOnly)
-        : (new ShowRepository())->distinctGenres($watchlistOnly, $collectionOnly);
+        ? (new MovieRepository())->distinctGenres($view)
+        : (new ShowRepository())->distinctGenres($view);
     Response::json($genres);
 });
 
@@ -329,8 +339,37 @@ $router->post('/watchlist', function (Request $request) {
     if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0) {
         Response::error(400, 'invalid_item_type');
     }
+    // The watchlist is "not started yet", recomputeProgress() would take a started show off again.
+    if ($itemType === 'show' && (new ProgressRepository())->getCompleted($id) > 0) {
+        Response::error(409, 'show_already_started');
+    }
 
     (new SyncService())->addToWatchlist($itemType, $id);
+    Response::noContent();
+});
+
+$router->post('/streaming', function (Request $request) {
+    AppAuth::requireAuth();
+    $body = $request->json();
+    $itemType = $body['itemType'] ?? '';
+    $id = (int) ($body['id'] ?? 0);
+    if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0) {
+        Response::error(400, 'invalid_item_type');
+    }
+
+    (new SyncService())->setStreaming($itemType, $id);
+    Response::noContent();
+});
+
+$router->delete('/streaming/:itemType/:id', function (Request $request, array $params) {
+    AppAuth::requireAuth();
+    $itemType = $params['itemType'];
+    $id = (int) $params['id'];
+    if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0) {
+        Response::error(400, 'invalid_item_type');
+    }
+
+    (new SyncService())->unsetStreaming($itemType, $id);
     Response::noContent();
 });
 
@@ -488,7 +527,13 @@ $router->get('/settings', function () {
         'language' => $settings->getLanguage(),
         'availableLanguages' => Languages::all(),
         'theme' => $settings->getTheme(),
+        'streamingProviders' => $settings->getStreamingProviders(),
     ]);
+});
+
+$router->get('/watch-providers', function () {
+    AppAuth::requireAuth();
+    Response::json((new SyncService())->watchProviderCatalog());
 });
 
 $router->post('/settings', function (Request $request) {
@@ -516,9 +561,20 @@ $router->post('/settings', function (Request $request) {
         $settings->setTheme($theme);
     }
 
+    if (array_key_exists('streamingProviders', $body)) {
+        $providers = $body['streamingProviders'];
+        $valid = is_array($providers) && count($providers) <= 100
+            && array_filter($providers, fn ($id) => !is_int($id) || $id <= 0) === [];
+        if (!$valid) {
+            Response::error(400, 'invalid_streaming_providers');
+        }
+        $settings->setStreamingProviders(array_unique($providers));
+    }
+
     Response::json([
         'language' => $settings->getLanguage(),
         'theme' => $settings->getTheme(),
+        'streamingProviders' => $settings->getStreamingProviders(),
     ]);
 });
 

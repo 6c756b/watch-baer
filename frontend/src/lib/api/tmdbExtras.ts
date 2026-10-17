@@ -6,6 +6,8 @@ export type WatchProvider = { id: number; name: string; logoUrl: string | null }
 export type WatchProviders = {
   link: string | null;
   flatrate: WatchProvider[];
+  /** Free and ad-supported offers, merged. */
+  free: WatchProvider[];
   rent: WatchProvider[];
   buy: WatchProvider[];
 };

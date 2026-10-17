@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import { navigate } from "../lib/router";
   import { logout } from "../lib/api/auth";
   import { triggerFullSync, type SyncResult } from "../lib/api/sync";
   import { apiErrorMessage } from "../lib/api/errors";
-  import { language, availableLanguages, effectiveTheme } from "../lib/stores/settings";
-  import { updateLanguage } from "../lib/api/settings";
+  import { language, availableLanguages, effectiveTheme, streamingProviders } from "../lib/stores/settings";
+  import { updateLanguage, updateStreamingProviders, fetchWatchProviderCatalog } from "../lib/api/settings";
+  import type { WatchProvider } from "../lib/api/tmdbExtras";
   import { t } from "../lib/i18n";
   import ThemeSwitch from "../lib/components/ThemeSwitch.svelte";
 
@@ -14,6 +16,43 @@
 
   let languageSaving = $state(false);
   let languageError = $state("");
+
+  let providerCatalog = $state<WatchProvider[] | null>(null);
+  let providerQuery = $state("");
+  let providerError = $state("");
+
+  onMount(async () => {
+    try {
+      providerCatalog = await fetchWatchProviderCatalog();
+    } catch (e) {
+      providerError = apiErrorMessage(e, "common.loadError", $t);
+    }
+  });
+
+  // Selected services first, so they stay visible without scrolling through ~200 entries;
+  // otherwise TMDB's popularity order for the region.
+  const visibleProviders = $derived.by(() => {
+    const query = providerQuery.trim().toLowerCase();
+    const matching = (providerCatalog ?? []).filter((p) => p.name.toLowerCase().includes(query));
+    return [
+      ...matching.filter((p) => $streamingProviders.includes(p.id)),
+      ...matching.filter((p) => !$streamingProviders.includes(p.id)),
+    ];
+  });
+
+  /** Saved right away like the other settings, rolled back if the request fails. */
+  async function toggleProvider(id: number) {
+    const previous = $streamingProviders;
+    const next = previous.includes(id) ? previous.filter((p) => p !== id) : [...previous, id];
+    streamingProviders.set(next);
+    providerError = "";
+    try {
+      await updateStreamingProviders(next);
+    } catch (e) {
+      streamingProviders.set(previous);
+      providerError = apiErrorMessage(e, "settings.streamingError", $t);
+    }
+  }
 
   async function handleLogout() {
     try {
@@ -98,6 +137,26 @@
     </section>
 
     <section class="card stack gap-s">
+      <h2>{$t("settings.streaming")}</h2>
+      <p class="text-muted text-sm">{$t("settings.streamingHint")}</p>
+      <input class="input" type="search" placeholder={$t("settings.streamingSearch")} bind:value={providerQuery} />
+      {#if providerCatalog}
+        <div class="stack gap-xs provider-list">
+          {#each visibleProviders as provider (provider.id)}
+            <label class="row gap-s">
+              <input type="checkbox" checked={$streamingProviders.includes(provider.id)} onchange={() => toggleProvider(provider.id)} />
+              {#if provider.logoUrl}<img class="provider-logo provider-logo-sm" src={provider.logoUrl} alt="" loading="lazy" />{/if}
+              {provider.name}
+            </label>
+          {/each}
+        </div>
+      {/if}
+      {#if providerError}
+        <p class="text-danger">{providerError}</p>
+      {/if}
+    </section>
+
+    <section class="card stack gap-s">
       <h2>{$t("settings.sync")}</h2>
       <p class="text-muted text-sm">{$t("settings.syncHint")}</p>
       <button class="btn btn-primary align-start" onclick={runSync} disabled={syncing}>
@@ -131,6 +190,11 @@
 </div>
 
 <style>
+  .provider-list {
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
   .settings-version {
     text-align: center;
   }

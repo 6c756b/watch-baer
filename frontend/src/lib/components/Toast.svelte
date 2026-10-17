@@ -94,7 +94,8 @@
     .toast-stack {
       left: var(--space-m);
       right: var(--space-m);
-      bottom: var(--space-m);
+      /* Clears the fixed bottom tab bar (App.svelte) instead of sitting underneath it. */
+      bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + var(--space-s));
       align-items: stretch;
     }
 

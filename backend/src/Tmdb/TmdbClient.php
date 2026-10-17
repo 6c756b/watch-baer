@@ -84,9 +84,11 @@ final class TmdbClient
      *
      * @param int[] $tmdbIds
      * @param 'tv'|'movie' $mediaType
+     * @param int[]|null $notFound filled with the ids TMDB answered 404 for (deleted/merged
+     *                   entries), as opposed to ids that are only missing due to a transient error
      * @return array<int, array> raw TMDB payloads, keyed by id
      */
-    public function getManyRawDetails(array $tmdbIds, string $mediaType, string $locale, int $concurrency = 8): array
+    public function getManyRawDetails(array $tmdbIds, string $mediaType, string $locale, int $concurrency = 8, ?array &$notFound = null): array
     {
         if (!$this->isConfigured() || $tmdbIds === []) {
             return [];
@@ -105,7 +107,7 @@ final class TmdbClient
                     ? self::extractShowCertification($data)
                     : self::extractMovieCertification($data);
                 return $data;
-            });
+            }, notFound: $notFound);
         }
         return $results;
     }
@@ -288,6 +290,17 @@ final class TmdbClient
         return ($data['results'] ?? [])[self::CERTIFICATION_COUNTRY] ?? null;
     }
 
+    /** Every streaming/rent/buy provider TMDB knows for CERTIFICATION_COUNTRY, with its
+     *  display priority there. @param 'tv'|'movie' $mediaType */
+    public function getProviderCatalog(string $mediaType, string $locale): array
+    {
+        $data = $this->singleRequest("/watch/providers/{$mediaType}", [
+            'watch_region' => self::CERTIFICATION_COUNTRY,
+            'language' => $locale,
+        ]);
+        return array_map(fn ($p) => $p + ['priority' => $p['display_priorities'][self::CERTIFICATION_COUNTRY] ?? PHP_INT_MAX], $data['results'] ?? []);
+    }
+
     /** TMDB's keyword list -- note the endpoint's response key differs by media type
      *  ('keywords' for movies, 'results' for tv). @param 'tv'|'movie' $mediaType
      *  @return array<int, array{id:int, name:string}> */
@@ -383,8 +396,9 @@ final class TmdbClient
      *
      * @param array<int|string, string> $urlsByKey
      * @param array<int|string, mixed> $results
+     * @param array<int, int|string>|null $notFound collects the keys answered with 404, if given
      */
-    private function runBatch(array $urlsByKey, array &$results, callable $mapper, int $attempt = 1): void
+    private function runBatch(array $urlsByKey, array &$results, callable $mapper, int $attempt = 1, ?array &$notFound = null): void
     {
         $multi = curl_multi_init();
         $handles = [];
@@ -417,6 +431,8 @@ final class TmdbClient
                 $results[$key] = $mapper($data);
             } elseif ($attempt === 1 && ($status === 429 || $status >= 500)) {
                 $retryUrls[$key] = $urlsByKey[$key];
+            } elseif ($status === 404 && $notFound !== null) {
+                $notFound[] = $key;
             }
             curl_multi_remove_handle($multi, $ch);
         }
@@ -424,7 +440,7 @@ final class TmdbClient
 
         if ($retryUrls !== []) {
             usleep(500_000);
-            $this->runBatch($retryUrls, $results, $mapper, $attempt + 1);
+            $this->runBatch($retryUrls, $results, $mapper, $attempt + 1, $notFound);
         }
     }
 }

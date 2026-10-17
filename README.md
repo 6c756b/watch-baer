@@ -4,7 +4,7 @@
   <p><strong>A lightweight, self-hosted tracker for your shows and movies.</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-0.7.0-166534" alt="Version 0.7.0" />
+    <img src="https://img.shields.io/badge/version-0.8.0-166534" alt="Version 0.8.0" />
     <img src="https://img.shields.io/badge/license-MIT-166534" alt="MIT License" />
     <img src="https://img.shields.io/badge/i18n-EN%20%7C%20DE-166534" alt="Available in English and German" />
   </p>
@@ -23,32 +23,38 @@
 
 ## Features
 
-- **Continue Watching** — next episode per show, sorted by newest or longest waiting, one click (with
-  confirmation) to mark it (and any earlier gaps in that season) as watched
-- **Library** — search and filter your shows and movies by genre, status, year and rating
-- **Watchlist** — a local watchlist tracked independently from watch history, with the same
-  search/filter/sort tools as Library and one-click add/remove (with confirmation)
+- **Shows and movies, each with their own structure** — Shows: Continue Watching / Watchlist /
+  Waiting / Finished / All; Movies: Watchlist / Watched / All. Every list can be searched and filtered
+  by genre, status, year, rating and availability
+- **Continue Watching** — every started show with aired episodes you haven't seen yet, sorted by newest
+  or longest waiting, with a progress bar per show; episodes are ticked off on the show's page
+- **Self-managing watchlist** — "want to see, not started yet": watching a title takes it off,
+  owning or being able to stream an unwatched title puts it on
 - **Search & Discover** — find any show or movie on TMDB, even ones brand new to your library, and
   either add it to the watchlist or start watching right away; an empty search shows Recommended
   (seeded from your own top-rated titles), Trending and Popular tabs, and every show/movie detail
   page has a "similar titles" section
 - **Cast & filmography** — every show/movie detail page shows its main cast with photos; click through
   to an actor's page for their bio and a filmography grid linking back into the app
-- **Where to watch** — streaming/rent/buy availability (flatrate, rent, buy) for your region, via a
-  "⋮" menu entry on every show/movie detail page
+- **Where to watch** — streaming/free/rent/buy offers for your region, via a "⋮" menu entry on every
+  show/movie detail page
 - **TMDB rating, keywords and franchise collections** — TMDB's own user rating, its keyword tags, and
   (for movies) a "part of X Collection" section linking the rest of the franchise
 - **IMDb & TMDB links** — one click from the "⋮" menu to open the title on IMDb or TMDB
-- **Collection** — mark movies and individual show seasons as owned, stored locally; a badge on
-  Library/Watchlist cards turns orange once you've caught up on watching but a newer season isn't in
-  your collection yet
+- **Availability** — mark movies and individual show seasons as owned, or a title as "I can stream
+  this"; available titles get a badge on their cards and can be filtered for ("what can I watch
+  tonight" / "what do I still need to get"). The badge turns orange once you've caught up on watching
+  but a newer season isn't in your collection yet
+- **My streaming services** — pick your subscriptions in Settings, show/movie pages name the ones a
+  title is included with
 - **Private notes** — a short note per movie/show, visible only to you
 - **Cancel a show** — drop it from Continue Watching without touching watch history, one click to
   resume tracking later
 - **Ratings** — rate shows and movies, stored locally and used to seed the Recommended tab
-- **Automatic sync** — a nightly, self-gating cron job refreshes cached TMDB metadata (posters,
-  translations, episode info) for everything in your library, safe to run on a single shared-hosting
-  cron slot, plus a manual "sync now"
+- **Automatic sync, no cron needed** — cached TMDB metadata (posters, translations, episode info)
+  refreshes per item in the background: when you open a title whose data is over a day old, and in
+  small silent batches while the app is open (running shows daily, ended shows and released movies
+  monthly). An optional nightly cron job and a manual "sync now" do a full refresh on top
 - **Multi-language UI** — English and German out of the box; new languages are just a new file under
   `frontend/src/lib/i18n/locales/`, auto-discovered, no code changes needed
 - **Light/dark mode** — follows your OS by default, with a manual override that's saved to your account
@@ -70,7 +76,7 @@
 | --------- | ------------------------------------------------------------------- |
 | Frontend  | [Svelte 5](https://svelte.dev) + TypeScript, [Vite](https://vite.dev), no SvelteKit (static SPA build) |
 | Backend   | Plain PHP 8.1+, no framework, no Composer — a tiny router + PSR-4-style autoloader |
-| Database  | MySQL 8 (or MariaDB with JSON column support)                      |
+| Database  | MySQL 8.0.4+ or MariaDB 10.6+ (migrations use `JSON_TABLE`)         |
 | Data      | [TMDB API](https://developer.themoviedb.org/) (sole metadata source); watched status, ratings, watchlist and collection are stored purely locally |
 
 ## Getting Started
@@ -78,7 +84,7 @@
 ### Prerequisites
 
 - PHP 8.1+ with the `pdo_mysql` and `curl` extensions
-- MySQL 8 (or compatible)
+- MySQL 8.0.4+ or MariaDB 10.6+ (`JSON_TABLE` support is required by the migrations)
 - Node.js 20+
 - A [TMDB API key](https://www.themoviedb.org/settings/api) (v3 auth) — free, no OAuth, no approval wait
 
@@ -113,6 +119,12 @@ mysql -u root -p your_database < backend/migrations/009_drop_trakt.sql
 php backend/migrations/009b_backfill_episode_watches.php
 mysql -u root -p your_database < backend/migrations/010_season_overviews.sql
 mysql -u root -p your_database < backend/migrations/011_tmdb_extras.sql
+mysql -u root -p your_database < backend/migrations/012_synced_at.sql
+mysql -u root -p your_database < backend/migrations/013_streaming_providers.sql
+# 014 reports a few "Duplicate entry" warnings (#1062) for titles already on the watchlist --
+# expected, those rows are skipped on purpose.
+mysql -u root -p your_database < backend/migrations/014_streaming_and_watchlist_cleanup.sql
+mysql -u root -p your_database < backend/migrations/015_prune_watched_availability.sql
 
 # Frontend dependencies
 cd frontend && npm install && cd ..

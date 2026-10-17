@@ -4,41 +4,30 @@
   import { t } from "../i18n";
 
   let { open, providers, onClose }: { open: boolean; providers: WatchProviders | null; onClose: () => void } = $props();
+
+  const sections: { key: "flatrate" | "free" | "rent" | "buy"; label: string }[] = [
+    { key: "flatrate", label: "detail.watchProvidersFlatrate" },
+    { key: "free", label: "detail.watchProvidersFree" },
+    { key: "rent", label: "detail.watchProvidersRent" },
+    { key: "buy", label: "detail.watchProvidersBuy" },
+  ];
 </script>
 
 <Modal open={open && !!providers} {onClose} labelledBy="watch-providers-modal-title" closeLabel={$t("common.close")}>
   {#if providers}
     <h2 id="watch-providers-modal-title" class="m-0 card-subtitle">{$t("detail.watchProvidersHeading")}</h2>
-    {#if providers.flatrate.length}
-      <div class="stack gap-xs">
-        <span class="text-muted text-sm">{$t("detail.watchProvidersFlatrate")}</span>
-        <div class="row gap-s wrap">
-          {#each providers.flatrate as p (p.id)}
-            {#if p.logoUrl}<img class="provider-logo" src={p.logoUrl} alt={p.name} title={p.name} />{/if}
-          {/each}
+    {#each sections as section (section.key)}
+      {#if providers[section.key].length}
+        <div class="stack gap-xs">
+          <span class="text-muted text-sm">{$t(section.label)}</span>
+          <div class="row gap-s wrap">
+            {#each providers[section.key] as p (p.id)}
+              {#if p.logoUrl}<img class="provider-logo" src={p.logoUrl} alt={p.name} title={p.name} />{/if}
+            {/each}
+          </div>
         </div>
-      </div>
-    {/if}
-    {#if providers.rent.length}
-      <div class="stack gap-xs">
-        <span class="text-muted text-sm">{$t("detail.watchProvidersRent")}</span>
-        <div class="row gap-s wrap">
-          {#each providers.rent as p (p.id)}
-            {#if p.logoUrl}<img class="provider-logo" src={p.logoUrl} alt={p.name} title={p.name} />{/if}
-          {/each}
-        </div>
-      </div>
-    {/if}
-    {#if providers.buy.length}
-      <div class="stack gap-xs">
-        <span class="text-muted text-sm">{$t("detail.watchProvidersBuy")}</span>
-        <div class="row gap-s wrap">
-          {#each providers.buy as p (p.id)}
-            {#if p.logoUrl}<img class="provider-logo" src={p.logoUrl} alt={p.name} title={p.name} />{/if}
-          {/each}
-        </div>
-      </div>
-    {/if}
+      {/if}
+    {/each}
     <p class="text-muted text-sm m-0">
       {#if providers.link}<a href={providers.link} target="_blank" rel="noopener">{$t("detail.watchProvidersAttribution")}</a>{:else}{$t("detail.watchProvidersAttribution")}{/if}
     </p>
@@ -51,12 +40,5 @@
 <style>
   .dialog-actions {
     justify-content: flex-end;
-  }
-
-  .provider-logo {
-    width: 48px;
-    height: 48px;
-    border-radius: var(--radius-s);
-    object-fit: cover;
   }
 </style>

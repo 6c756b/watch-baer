@@ -1,6 +1,8 @@
 :root {
   --primary: #166534;
   --primary-hover: #14532d;
+  /* Faint green tint marking available titles (see .card-available). */
+  --available-bg: #d8efdf;
   --danger: #dc2626;
   --warning: #c2410c;
 
@@ -22,6 +24,11 @@
 
   --transition-fast: 150ms;
   --transition-base: 250ms;
+
+  /* Fixed bottom tab bar's own height on mobile (App.svelte), excluding
+     env(safe-area-inset-bottom) -- shared so content padding, the toast stack, and the
+     scroll-to-top button all clear it by the same amount instead of three separate guesses. */
+  --bottom-nav-height: 120px;
 
   --sans: system-ui, "Segoe UI", Roboto, sans-serif;
 
@@ -50,6 +57,7 @@
        nicht genug Kontrast (2.65:1 statt mind. 3:1). */
     --primary: #15803d;
     --primary-hover: #16a34a;
+    --available-bg: #1b3325;
   }
 }
 
@@ -62,6 +70,7 @@
   --text-muted: #9ca3af;
   --primary: #15803d;
   --primary-hover: #16a34a;
+  --available-bg: #1b3325;
 }
 
 :root[data-theme="light"] {
@@ -73,6 +82,7 @@
   --text-muted: #6b7280;
   --primary: #166534;
   --primary-hover: #14532d;
+  --available-bg: #d8efdf;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -316,6 +326,40 @@ p {
      and any transform creates a new stacking context -- without an explicit z-index here,
      that context outranks this badge's implicit stack level on hover and covers it again. */
   z-index: 1;
+}
+
+/* Available (owned or streamable) titles: a faint green tint instead of a badge, so it reads
+   as a property of the card. */
+.card-available {
+  background: var(--available-bg);
+}
+
+/* Watched-episodes bar at the bottom of a show card (LibraryCard, ShowCard). */
+.progress-track {
+  margin-top: auto;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--primary);
+}
+
+/* Streaming provider logos (TMDB, square) -- full size in the "Where to watch" dialog,
+   -sm in the Settings picker list. */
+.provider-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-s);
+  object-fit: cover;
+}
+
+.provider-logo-sm {
+  width: 24px;
+  height: 24px;
 }
 
 .hidden {

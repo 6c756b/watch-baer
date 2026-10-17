@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { fetchShowDetail, hideShow, unhideShow, addShowToLibrary, type ShowListItem } from "../lib/api/library";
+  import { fetchShowDetail, refreshShow, hideShow, unhideShow, type ShowListItem } from "../lib/api/library";
+  import { setStreaming, unsetStreaming } from "../lib/api/streaming";
   import { removeFromWatchlist, addToWatchlist } from "../lib/api/watchlist";
   import { fetchRelatedShows, type SearchResult } from "../lib/api/search";
   import { fetchShowCast, type CastMember } from "../lib/api/people";
@@ -16,6 +17,7 @@
   import DetailMetaLine from "../lib/components/DetailMetaLine.svelte";
   import NoteModal from "../lib/components/NoteModal.svelte";
   import WatchProvidersModal from "../lib/components/WatchProvidersModal.svelte";
+  import MyProviders from "../lib/components/MyProviders.svelte";
   import EpisodeList from "../lib/components/EpisodeList.svelte";
   import SearchResultCard from "../lib/components/SearchResultCard.svelte";
   import CastRow from "../lib/components/CastRow.svelte";
@@ -37,15 +39,27 @@
   let noteModalOpen = $state(false);
   let watchProvidersModalOpen = $state(false);
   let removeConfirmOpen = $state(false);
-  let addToLibraryPending = $state(false);
+  let streamingPending = $state(false);
   // "More like this" -- purely supplementary, a failed/empty fetch just leaves it hidden
   // instead of surfacing its own error state.
   let related = $state<SearchResult[] | null>(null);
   let cast = $state<CastMember[] | null>(null);
-  let providers = $state<WatchProviders | null>(null);
+  // undefined while loading (MyProviders waits for it), null when TMDB has no offers here.
+  let providers = $state<WatchProviders | null | undefined>(undefined);
   let keywords = $state<Keyword[] | null>(null);
+  // Bumped after a background metadata refresh, so EpisodeList reloads (new episodes) in place.
+  let episodeListVersion = $state(0);
 
   const guard = createLoadGuard();
+  const refreshGuard = createLoadGuard();
+
+  let started = $derived((show?.progress?.completed ?? 0) > 0);
+  // Ended and fully watched: the streaming flag would be dropped right away (see SyncService),
+  // so the toggle isn't offered.
+  let finished = $derived(
+    !!show?.progress && started && show.progress.completed >= show.progress.aired
+      && (show.status === "ended" || show.status === "canceled")
+  );
 
   // TMDB-style single meta line, see MovieDetail.svelte's identical treatment.
   let metaLine = $derived(
@@ -65,10 +79,23 @@
       const result = await fetchShowDetail(id);
       if (!guard.isCurrent(token)) return;
       show = result;
+      if (result.inLibrary) refreshMetadata(id, token);
     } catch (e) {
       if (!guard.isCurrent(token)) return;
       error = apiErrorMessage(e, "common.loadError", $t);
     }
+  }
+
+  /** The page paints from the local cache first and never waits for TMDB: the backend only
+   *  re-fetches when the cached metadata is older than a day, and only then is the fresh show
+   *  swapped in place. Failures are silent, the cached data is still perfectly usable. */
+  async function refreshMetadata(id: number, token: number) {
+    const { refreshed } = await refreshShow(id).catch(() => ({ refreshed: false }));
+    if (!refreshed || !guard.isCurrent(token)) return;
+    const result = await fetchShowDetail(id).catch(() => null);
+    if (!result || !guard.isCurrent(token)) return;
+    show = result;
+    episodeListVersion++;
   }
 
   async function loadCast(id: number, token: number) {
@@ -84,6 +111,7 @@
   }
 
   async function loadProviders(id: number, token: number) {
+    providers = undefined;
     const result = await fetchShowWatchProviders(id).catch(() => null);
     if (!guard.isCurrent(token)) return;
     providers = result;
@@ -106,7 +134,7 @@
     // Each loadX() commits its own field as soon as ITS OWN fetch resolves (that's what lets
     // the header paint early) -- Promise.all here only makes `load()` itself resolve once
     // everything has settled, for callers that need to know the whole page is up to date
-    // (e.g. handleAddToLibrary() below awaits a full reload before clearing its pending state).
+    // (none right now, the in-place refreshProgress() covers every mutation on this page).
     await Promise.all([
       loadShow(id, token),
       loadCast(id, token),
@@ -120,10 +148,13 @@
    *  mutation, so the progress summary card reflects it without flashing the whole page back
    *  to a loading state and collapsing the episode list's expanded/pending state. */
   async function refreshProgress() {
-    const token = guard.next();
+    // Own guard: bumping the page guard here would make the still-running cast/related/
+    // providers/keywords loads of load() drop their results, leaving those sections empty.
+    const token = refreshGuard.next();
+    const showId = Number(id);
     try {
-      const result = await fetchShowDetail(Number(id));
-      if (!guard.isCurrent(token)) return;
+      const result = await fetchShowDetail(showId);
+      if (!refreshGuard.isCurrent(token) || Number(id) !== showId) return;
       show = result;
     } catch {
       // The episode list itself already reported success/failure for the mutation --
@@ -185,19 +216,24 @@
     }
   }
 
-  /** Preview shows (not yet in the local library) don't have an episode list to pick from
-   *  yet -- this persists the show without marking anything watched, then reloads so
-   *  `inLibrary` flips true and EpisodeList mounts, letting the user watch from there. */
-  async function handleAddToLibrary() {
+  /** The manual "I can watch this via streaming" flag. Setting it on an unstarted show also
+   *  puts it on the watchlist (server-side), so refetch instead of flipping the flag locally. */
+  async function handleToggleStreaming() {
     if (!show) return;
-    addToLibraryPending = true;
+    const wasStreaming = show.streaming;
+    streamingPending = true;
     try {
-      await addShowToLibrary(show.id);
-      await load(id);
+      if (wasStreaming) {
+        await unsetStreaming("show", show.id);
+      } else {
+        await setStreaming("show", show.id);
+      }
+      await refreshProgress();
+      toasts.push($t(wasStreaming ? "streaming.removeSuccess" : "streaming.addSuccess"), "success");
     } catch (e) {
       toasts.push(apiErrorMessage(e, "common.actionError", $t), "error");
     } finally {
-      addToLibraryPending = false;
+      streamingPending = false;
     }
   }
 
@@ -284,17 +320,9 @@
                 >
                   {$t("notes.menuLabel")}
                 </button>
-                {#if !show.inLibrary}
-                  <button
-                    class="menu-item"
-                    role="menuitem"
-                    disabled={addToLibraryPending}
-                    onclick={() => { menuOpen = false; handleAddToLibrary(); }}
-                  >
-                    {$t("search.addToLibrary")}
-                  </button>
-                {/if}
-                {#if show.progress}
+                <!-- Canceling only makes sense for a started show, an unstarted one is simply
+                     taken off the watchlist. -->
+                {#if show.progress && started}
                   <button
                     class="menu-item"
                     role="menuitem"
@@ -312,7 +340,8 @@
                   >
                     {$t("watchlist.remove")}
                   </button>
-                {:else}
+                {:else if !started}
+                  <!-- The watchlist is "not started yet", a started show would leave it again. -->
                   <button
                     class="menu-item"
                     role="menuitem"
@@ -329,7 +358,20 @@
         <DetailMetaLine voteAverage={show.voteAverage} voteCount={show.voteCount} {metaLine} />
         <p>{show.overview}</p>
 
-        <RatingWidget itemType="show" id={show.id} bind:rating={show.rating} />
+        <div class="row gap-s wrap">
+          <RatingWidget itemType="show" id={show.id} bind:rating={show.rating} />
+          {#if !finished}
+            <button
+              type="button"
+              class="btn btn-sm {show.streaming ? 'btn-primary' : 'btn-secondary'}"
+              aria-pressed={show.streaming}
+              disabled={streamingPending}
+              onclick={handleToggleStreaming}
+            >
+              {$t("streaming.toggle")}
+            </button>
+          {/if}
+        </div>
 
         {#if keywords && keywords.length > 0}
           <p class="row gap-xs wrap">
@@ -350,6 +392,7 @@
                 {#if show.progress.aired > 0}({Math.round((show.progress.completed / show.progress.aired) * 100)}%){/if}
               </span>
             {/if}
+            <MyProviders {providers} onOpen={() => (watchProvidersModalOpen = true)} />
           </h2>
           {#if show.progress}
             <p class="text-muted text-sm m-0">
@@ -365,7 +408,7 @@
             </p>
           {/if}
         </div>
-        <EpisodeList showId={show.id} collectedSeasons={show.collectedSeasons} onWatchChange={refreshProgress} />
+        <EpisodeList showId={show.id} collectedSeasons={show.collectedSeasons} version={episodeListVersion} onWatchChange={refreshProgress} />
       </div>
     {:else}
       <div class="card stack gap-s preview-hint">
@@ -374,20 +417,10 @@
           <button
             type="button"
             class="btn btn-primary btn-sm preview-hint-action"
-            disabled={addToLibraryPending}
-            onclick={handleAddToLibrary}
+            onclick={handleAddToWatchlist}
           >
-            {$t("search.addToLibrary")}
+            {$t("watchlist.add")}
           </button>
-          {#if !show.onWatchlist}
-            <button
-              type="button"
-              class="btn btn-secondary btn-sm preview-hint-action"
-              onclick={handleAddToWatchlist}
-            >
-              {$t("watchlist.add")}
-            </button>
-          {/if}
         </div>
       </div>
     {/if}
@@ -430,7 +463,7 @@
     />
     <WatchProvidersModal
       open={watchProvidersModalOpen}
-      {providers}
+      providers={providers ?? null}
       onClose={() => (watchProvidersModalOpen = false)}
     />
   {/if}

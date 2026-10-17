@@ -11,6 +11,7 @@ use WatchBaer\Db\Repositories\ProgressRepository;
 use WatchBaer\Db\Repositories\RatingRepository;
 use WatchBaer\Db\Repositories\SettingsRepository;
 use WatchBaer\Db\Repositories\ShowRepository;
+use WatchBaer\Db\Repositories\StreamingRepository;
 use WatchBaer\Db\Repositories\SyncStateRepository;
 use WatchBaer\Db\Repositories\WatchlistRepository;
 use WatchBaer\Support\Languages;
@@ -23,6 +24,17 @@ final class SyncService
     private const RECOMMENDATION_MIN_RATING = 7;
     private const RECOMMENDATION_SEED_LIMIT = 5;
 
+    /** Max metadata age before an item counts as stale: opening its detail page always uses
+     *  the short interval, the background refresh uses it only for still-running shows and
+     *  unreleased movies (new episodes, air/release dates). Ended shows and released movies
+     *  practically never change, so the background refresh only revisits them monthly. */
+    private const REFRESH_ACTIVE_HOURS = 24;
+    private const REFRESH_SETTLED_HOURS = 30 * 24;
+
+    /** Items per POST /sync/background call -- small enough to finish in a few seconds, the
+     *  frontend keeps calling while `remaining` is > 0. */
+    private const BACKGROUND_BATCH_SIZE = 15;
+
     private TmdbClient $tmdb;
     private ShowRepository $shows;
     private MovieRepository $movies;
@@ -30,6 +42,7 @@ final class SyncService
     private RatingRepository $ratings;
     private WatchlistRepository $watchlist;
     private CollectionRepository $collection;
+    private StreamingRepository $streaming;
     private EpisodeWatchRepository $episodeWatches;
     private SyncStateRepository $state;
     private string $language;
@@ -43,6 +56,7 @@ final class SyncService
         $this->ratings = new RatingRepository();
         $this->watchlist = new WatchlistRepository();
         $this->collection = new CollectionRepository();
+        $this->streaming = new StreamingRepository();
         $this->episodeWatches = new EpisodeWatchRepository();
         $this->state = new SyncStateRepository();
         $this->language = (new SettingsRepository())->getLanguage();
@@ -55,7 +69,8 @@ final class SyncService
      *  history import. */
     public function fullSync(): array
     {
-        if (!$this->state->tryStartRunning('full')) {
+        // The background refresh fetches the same items, running both would double the TMDB load.
+        if ($this->state->isRunning('background') || !$this->state->tryStartRunning('full')) {
             throw new RuntimeException('Sync läuft bereits.');
         }
 
@@ -68,52 +83,9 @@ final class SyncService
         @set_time_limit(0);
 
         try {
-            $showIds = $this->shows->allTmdbIds();
-            $movieIds = $this->movies->allTmdbIds();
-
-            // Fetched library-wide and concurrently instead of one show/movie at a time --
-            // syncShow()/syncMovie() each used to make their own single-item TMDB request, so a
-            // large library paid for N sequential round-trips (see 2026-08-01 review finding).
-            $showDetails = $this->tmdb->getManyRawDetails($showIds, 'tv', 'en-US');
-            $movieDetails = $this->tmdb->getManyRawDetails($movieIds, 'movie', 'en-US');
-
-            $shows = 0;
-            $skipped = 0;
-            foreach ($showIds as $tmdbId) {
-                $show = $showDetails[$tmdbId] ?? null;
-                if ($show === null) {
-                    $skipped++;
-                    continue;
-                }
-                try {
-                    $this->shows->upsert($this->mapShow($show));
-                    $this->applyShowTranslation($tmdbId);
-                    $this->recomputeProgress($tmdbId);
-                    $shows++;
-                } catch (Throwable) {
-                    $skipped++;
-                }
-            }
-
-            $movies = 0;
-            foreach ($movieIds as $tmdbId) {
-                $movie = $movieDetails[$tmdbId] ?? null;
-                if ($movie === null) {
-                    $skipped++;
-                    continue;
-                }
-                try {
-                    $this->movies->upsert($this->mapMovie($movie));
-                    $this->applyMovieTranslation($tmdbId);
-                    $movies++;
-                } catch (Throwable) {
-                    $skipped++;
-                }
-            }
-
-            $result = ['shows' => $shows, 'movies' => $movies, 'skipped' => $skipped];
-            $warning = $skipped > 0
-                ? "{$skipped} item(s) skipped during sync (TMDB metadata fetch failed)."
+            $result = $this->refreshMany($this->shows->allTmdbIds(), $this->movies->allTmdbIds());
+            $warning = $result['skipped'] > 0
+                ? "{$result['skipped']} item(s) skipped during sync (TMDB metadata fetch failed)."
                 : null;
             $this->state->markIdle('full', $warning);
             return $result;
@@ -121,6 +93,107 @@ final class SyncService
             $this->state->markError('full', $e->getMessage());
             throw $e;
         }
+    }
+
+    /** Refreshes a small batch of items whose metadata is due (see REFRESH_*_HOURS) -- the
+     *  cron-free replacement for a daily full sync. Called repeatedly by the frontend in the
+     *  background while `remaining` is > 0, so each request stays short.
+     *  @return array{shows:int, movies:int, skipped:int, remaining:int, busy:bool} */
+    public function backgroundRefresh(): array
+    {
+        // A running full sync (manual or cron) refreshes everything anyway.
+        if ($this->state->isRunning('full') || !$this->state->tryStartRunning('background')) {
+            return ['shows' => 0, 'movies' => 0, 'skipped' => 0, 'remaining' => 0, 'busy' => true];
+        }
+
+        // Same safety net as fullSync(): a batch is normally done within seconds, but a host
+        // killing the request mid-batch would leave the lock "running" for STALE_LOCK_MINUTES.
+        @set_time_limit(0);
+
+        try {
+            // Shows first: they're what Continue Watching depends on (new episodes).
+            $showIds = $this->shows->dueForRefresh(self::REFRESH_ACTIVE_HOURS, self::REFRESH_SETTLED_HOURS, self::BACKGROUND_BATCH_SIZE);
+            $movieLimit = self::BACKGROUND_BATCH_SIZE - count($showIds);
+            $movieIds = $movieLimit > 0
+                ? $this->movies->dueForRefresh(self::REFRESH_ACTIVE_HOURS, self::REFRESH_SETTLED_HOURS, $movieLimit)
+                : [];
+
+            $result = $this->refreshMany($showIds, $movieIds);
+            $result['remaining'] = $this->shows->countDueForRefresh(self::REFRESH_ACTIVE_HOURS, self::REFRESH_SETTLED_HOURS)
+                + $this->movies->countDueForRefresh(self::REFRESH_ACTIVE_HOURS, self::REFRESH_SETTLED_HOURS);
+            $result['busy'] = false;
+            $this->state->markIdle('background');
+            return $result;
+        } catch (Throwable $e) {
+            $this->state->markError('background', $e->getMessage());
+            throw $e;
+        }
+    }
+
+    /** Refreshes a single library item if its metadata is older than REFRESH_ACTIVE_HOURS --
+     *  called when its detail page is opened. false when it was still fresh or isn't in the
+     *  library at all (preview). @param 'show'|'movie' $type */
+    public function refreshIfStale(string $type, int $tmdbId): bool
+    {
+        $repository = $type === 'show' ? $this->shows : $this->movies;
+        if (!$repository->isRefreshDue($tmdbId, self::REFRESH_ACTIVE_HOURS)) {
+            return false;
+        }
+        $type === 'show' ? $this->syncShow($tmdbId) : $this->syncMovie($tmdbId);
+        return true;
+    }
+
+    /** Re-fetches metadata for the given items. Details are fetched concurrently per type
+     *  instead of one show/movie at a time -- a large library would otherwise pay for N
+     *  sequential round-trips (see 2026-08-01 review finding). Only items TMDB answers 404 for
+     *  are still marked as synced (see touchSynced()): a transient outage must not push the
+     *  whole library's next refresh out by up to a month.
+     *  @param int[] $showIds @param int[] $movieIds
+     *  @return array{shows:int, movies:int, skipped:int} */
+    private function refreshMany(array $showIds, array $movieIds): array
+    {
+        $showsNotFound = [];
+        $moviesNotFound = [];
+        $showDetails = $showIds !== [] ? $this->tmdb->getManyRawDetails($showIds, 'tv', 'en-US', notFound: $showsNotFound) : [];
+        $movieDetails = $movieIds !== [] ? $this->tmdb->getManyRawDetails($movieIds, 'movie', 'en-US', notFound: $moviesNotFound) : [];
+
+        $shows = 0;
+        $failedShows = [];
+        foreach ($showIds as $tmdbId) {
+            $show = $showDetails[$tmdbId] ?? null;
+            try {
+                if ($show === null) {
+                    throw new RuntimeException('not returned by TMDB');
+                }
+                $this->shows->upsert($this->mapShow($show));
+                $this->applyShowTranslation($tmdbId);
+                $this->recomputeProgress($tmdbId);
+                $shows++;
+            } catch (Throwable) {
+                $failedShows[] = $tmdbId;
+            }
+        }
+
+        $movies = 0;
+        $failedMovies = [];
+        foreach ($movieIds as $tmdbId) {
+            $movie = $movieDetails[$tmdbId] ?? null;
+            try {
+                if ($movie === null) {
+                    throw new RuntimeException('not returned by TMDB');
+                }
+                $this->movies->upsert($this->mapMovie($movie));
+                $this->applyMovieTranslation($tmdbId);
+                $movies++;
+            } catch (Throwable) {
+                $failedMovies[] = $tmdbId;
+            }
+        }
+
+        $this->shows->touchSynced($showsNotFound);
+        $this->movies->touchSynced($moviesNotFound);
+
+        return ['shows' => $shows, 'movies' => $movies, 'skipped' => count($failedShows) + count($failedMovies)];
     }
 
     /** Marks an episode as watched -- together with any earlier episode in the same season
@@ -361,6 +434,7 @@ final class SyncService
      *  mutation, replacing what used to be a live Trakt progress lookup. */
     private function recomputeProgress(int $showTmdbId): void
     {
+        $completedBefore = $this->progress->getCompleted($showTmdbId);
         $structure = $this->seasonStructure($showTmdbId);
         $watchedBySeason = $this->episodeWatches->allForShow($showTmdbId);
         $titles = $this->resolveEpisodeTitlesAndOverviews($showTmdbId, $structure['seasons'])['titles'];
@@ -410,6 +484,53 @@ final class SyncService
             'next_episode_first_aired' => self::toDatetime($nextEpisode['firstAired'] ?? null),
             'reset_at' => null,
         ]);
+
+        // The watchlist means "want to see, not started yet". Every watch mutation ends up here,
+        // so this is the one place keeping that true: the first watched episode takes the show off
+        // the watchlist, unmarking everything again puts it back (instead of leaving it orphaned).
+        if ($completed > 0) {
+            $this->watchlist->deleteOne('show', $showTmdbId);
+        } elseif ($completedBefore > 0) {
+            $this->watchlist->upsertOne('show', $showTmdbId, date('Y-m-d H:i:s'));
+        }
+
+        $this->pruneShowAvailability($showTmdbId, $structure, $watchedBySeason);
+    }
+
+    /** Owned/streamable only matters for what's still left to watch: a fully watched season
+     *  leaves the collection, and once an ended show is fully watched its streaming flag goes
+     *  too (a running show keeps it, new episodes will land on the same service).
+     *  $structure/$watchedBySeason can be passed when the caller already has them. */
+    private function pruneShowAvailability(int $showTmdbId, ?array $structure = null, ?array $watchedBySeason = null): void
+    {
+        $structure ??= $this->seasonStructure($showTmdbId);
+        $watchedBySeason ??= $this->episodeWatches->allForShow($showTmdbId);
+
+        $allWatched = true;
+        $watchedSeasons = [];
+        foreach ($structure['seasons'] as $season) {
+            $watched = array_filter($season['episodes'], fn ($e) => isset($watchedBySeason[$season['number']][$e['number']]));
+            if ($season['episodes'] !== [] && count($watched) === count($season['episodes'])) {
+                $watchedSeasons[] = $season['number'];
+            } else {
+                $allWatched = false;
+            }
+        }
+
+        $this->collection->deleteSeasons('show', $showTmdbId, $watchedSeasons);
+        if ($allWatched && $watchedSeasons !== [] && in_array($this->shows->getStatus($showTmdbId), ['ended', 'canceled'], true)) {
+            $this->streaming->deleteOne('show', $showTmdbId);
+        }
+    }
+
+    /** Movie counterpart of pruneShowAvailability(): a watched movie is neither "owned, still to
+     *  watch" nor "streamable, still to watch" anymore. */
+    private function pruneMovieAvailability(int $tmdbId): void
+    {
+        if ($this->movies->isWatched($tmdbId)) {
+            $this->collection->deleteOne('movie', $tmdbId, 0);
+            $this->streaming->deleteOne('movie', $tmdbId);
+        }
     }
 
     /** @param 'show'|'movie' $itemType */
@@ -444,8 +565,10 @@ final class SyncService
      *  see collectSeason() below). Metadata sync first, same reasoning as addToWatchlist(). */
     public function addToCollection(int $tmdbId): void
     {
-        $this->syncMovie($tmdbId);
+        $this->ensureLocal('movie', $tmdbId);
         $this->collection->upsertOne('movie', $tmdbId, 0, date('Y-m-d H:i:s'));
+        $this->watchlistIfUnwatched('movie', $tmdbId);
+        $this->pruneMovieAvailability($tmdbId);
     }
 
     public function removeFromCollection(int $tmdbId): void
@@ -457,13 +580,56 @@ final class SyncService
      *  needed on the frontend, unlike markEpisodeWatched()'s cascade. */
     public function collectSeason(int $showTmdbId, int $season): void
     {
-        $this->syncShow($showTmdbId);
+        $this->ensureLocal('show', $showTmdbId);
         $this->collection->upsertOne('show', $showTmdbId, $season, date('Y-m-d H:i:s'));
+        $this->watchlistIfUnwatched('show', $showTmdbId);
+        $this->pruneShowAvailability($showTmdbId);
     }
 
     public function uncollectSeason(int $showTmdbId, int $season): void
     {
         $this->collection->deleteOne('show', $showTmdbId, $season);
+    }
+
+    /** "I can watch this via streaming" -- a manual flag, independent of TMDB's provider data.
+     *  @param 'show'|'movie' $itemType */
+    public function setStreaming(string $itemType, int $tmdbId): void
+    {
+        $this->ensureLocal($itemType, $tmdbId);
+        $this->streaming->upsertOne($itemType, $tmdbId, date('Y-m-d H:i:s'));
+        $this->watchlistIfUnwatched($itemType, $tmdbId);
+        $itemType === 'movie' ? $this->pruneMovieAvailability($tmdbId) : $this->pruneShowAvailability($tmdbId);
+    }
+
+    /** @param 'show'|'movie' $itemType */
+    public function unsetStreaming(string $itemType, int $tmdbId): void
+    {
+        $this->streaming->deleteOne($itemType, $tmdbId);
+    }
+
+    /** Syncs an item only if it isn't in the local DB yet (e.g. straight from search) -- marking
+     *  something owned/streamable doesn't need fresh TMDB data, the regular refresh covers that.
+     *  @param 'show'|'movie' $itemType */
+    private function ensureLocal(string $itemType, int $tmdbId): void
+    {
+        if ($itemType === 'movie' && !$this->movies->exists($tmdbId)) {
+            $this->syncMovie($tmdbId);
+        } elseif ($itemType === 'show' && !$this->shows->exists($tmdbId)) {
+            $this->syncShow($tmdbId);
+        }
+    }
+
+    /** A title the user can watch (owned or streamable) but hasn't started belongs on the
+     *  watchlist. Must run after the item's sync, so the watched state checked here is current.
+     *  @param 'show'|'movie' $itemType */
+    private function watchlistIfUnwatched(string $itemType, int $tmdbId): void
+    {
+        $watched = $itemType === 'movie'
+            ? $this->movies->isWatched($tmdbId)
+            : $this->progress->getCompleted($tmdbId) > 0;
+        if (!$watched) {
+            $this->watchlist->addIfMissing($itemType, $tmdbId, date('Y-m-d H:i:s'));
+        }
     }
 
     /** Marks a movie as watched, syncing its metadata first if it isn't local yet (e.g. a
@@ -472,6 +638,9 @@ final class SyncService
     {
         $this->syncMovie($tmdbId);
         $this->movies->markWatched($tmdbId, date('Y-m-d H:i:s'));
+        // Watched movies leave the watchlist, same as started shows (see recomputeProgress()).
+        $this->watchlist->deleteOne('movie', $tmdbId);
+        $this->pruneMovieAvailability($tmdbId);
     }
 
     /** TMDB search across shows and movies, already returned in the active language --
@@ -572,11 +741,32 @@ final class SyncService
         $result = [
             'link' => $data['link'] ?? null,
             'flatrate' => self::mapProviders($data['flatrate'] ?? []),
+            // Free and ad-supported offers are both "included", no purchase needed -- merged into
+            // one list, a provider listed under both shows up once.
+            'free' => self::dedupeById(self::mapProviders([...$data['free'] ?? [], ...$data['ads'] ?? []])),
             'rent' => self::mapProviders($data['rent'] ?? []),
             'buy' => self::mapProviders($data['buy'] ?? []),
         ];
-        $isEmpty = $result['flatrate'] === [] && $result['rent'] === [] && $result['buy'] === [];
+        $isEmpty = $result['flatrate'] === [] && $result['free'] === [] && $result['rent'] === [] && $result['buy'] === [];
         return $isEmpty ? null : $result;
+    }
+
+    /** All providers the user can pick as their own subscriptions in Settings -- the tv and
+     *  movie catalogs merged (most providers are in both), most popular in the region first. */
+    public function watchProviderCatalog(): array
+    {
+        $locale = Languages::locale($this->language);
+        $all = [...$this->tmdb->getProviderCatalog('tv', $locale), ...$this->tmdb->getProviderCatalog('movie', $locale)];
+
+        $byId = [];
+        foreach ($all as $provider) {
+            $id = $provider['provider_id'];
+            if (!isset($byId[$id]) || $provider['priority'] < $byId[$id]['priority']) {
+                $byId[$id] = $provider;
+            }
+        }
+        usort($byId, fn ($a, $b) => [$a['priority'], $a['provider_name']] <=> [$b['priority'], $b['provider_name']]);
+        return self::mapProviders($byId);
     }
 
     private static function mapProviders(array $providers): array
@@ -692,6 +882,7 @@ final class SyncService
             'voteCount' => $show['vote_count'] ?? null,
             'rating' => null,
             'onWatchlist' => $this->watchlist->watchlistedTmdbIds('show', [$tmdbId]) !== [],
+            'streaming' => false,
             'progress' => null,
             'inLibrary' => false,
         ];
@@ -727,6 +918,7 @@ final class SyncService
             'rating' => null,
             'watchedAt' => null,
             'onWatchlist' => $this->watchlist->watchlistedTmdbIds('movie', [$tmdbId]) !== [],
+            'streaming' => false,
             'inLibrary' => false,
         ];
     }
@@ -774,14 +966,6 @@ final class SyncService
     public function unhideShow(int $showTmdbId): void
     {
         $this->progress->setHidden($showTmdbId, false);
-    }
-
-    /** Adds a show to the local library without marking anything watched -- lets the user
-     *  open it from Library/the detail page and watch at their own pace from there, instead
-     *  of forcing episode 1 watched just to get a search/discover result out of preview state. */
-    public function addShowToLibrary(int $tmdbId): void
-    {
-        $this->syncShow($tmdbId);
     }
 
     /** Resyncs metadata + progress for a single show, e.g. after a watch mutation. */

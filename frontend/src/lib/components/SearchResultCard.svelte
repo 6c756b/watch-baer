@@ -1,6 +1,6 @@
 <script lang="ts">
   import { addToWatchlist } from "../api/watchlist";
-  import { markMovieWatched, addShowToLibrary } from "../api/library";
+  import { markMovieWatched } from "../api/library";
   import { apiErrorMessage } from "../api/errors";
   import { translateGenre } from "../utils/genres";
   import { language } from "../stores/settings";
@@ -15,12 +15,11 @@
 
   let addPending = $state(false);
   let justAddedToWatchlist = $state(false);
-  const onWatchlist = $derived(result.onWatchlist || justAddedToWatchlist);
   let watchPending = $state(false);
   let justWatched = $state(false);
   const watched = $derived(result.watched || justWatched);
-  let libraryPending = $state(false);
-  let justAddedToLibrary = $state(false);
+  // Marking a movie watched takes it off the watchlist (server-side), mirror that here.
+  const onWatchlist = $derived((result.onWatchlist || justAddedToWatchlist) && !justWatched);
 
   async function handleAddToWatchlist() {
     addPending = true;
@@ -35,9 +34,8 @@
     }
   }
 
-  /** Movies: mark watched directly (there's no "episode 1" equivalent). Shows: only add the
-   *  show to the library -- the user can then watch episode 1 (or any episode) from its own
-   *  detail page, same as any other show already in the library. */
+  /** Movies only: mark watched directly. Shows get episodes ticked on their detail page, after
+   *  adding them to the watchlist (which is what makes the episode list available). */
   async function handleMarkMovieWatched() {
     watchPending = true;
     try {
@@ -51,18 +49,6 @@
     }
   }
 
-  async function handleAddShowToLibrary() {
-    libraryPending = true;
-    try {
-      await addShowToLibrary(result.id);
-      justAddedToLibrary = true;
-      toasts.push($t("search.addToLibrarySuccess"), "success");
-    } catch (e) {
-      toasts.push(apiErrorMessage(e, "search.addToLibraryError", $t), "error");
-    } finally {
-      libraryPending = false;
-    }
-  }
 </script>
 
 <div class="card search-card stack gap-s">
@@ -102,15 +88,7 @@
           {$t("watchlist.add")}
         </button>
       {/if}
-      {#if result.type === "show"}
-        {#if justAddedToLibrary}
-          <span class="badge">{$t("search.inLibrary")}</span>
-        {:else}
-          <button type="button" class="btn btn-primary btn-sm" disabled={libraryPending} onclick={handleAddShowToLibrary}>
-            {$t("search.addToLibrary")}
-          </button>
-        {/if}
-      {:else}
+      {#if result.type === "movie"}
         <button type="button" class="btn btn-primary btn-sm" disabled={watchPending} onclick={handleMarkMovieWatched}>
           {$t("detail.markWatched")}
         </button>

@@ -7,6 +7,11 @@ use WatchBaer\Db\FilterQueryBuilder;
 
 final class ShowRepository
 {
+    use SyncedAtQueries;
+
+    private const TABLE = 'shows';
+    private const SETTLED_STATUSES = '"ended", "canceled"';
+
     private const SORT_COLUMNS = [
         'title' => ['column' => 's.title', 'defaultDir' => 'ASC'],
         'year' => ['column' => 's.year', 'defaultDir' => 'DESC'],
@@ -14,6 +19,22 @@ final class ShowRepository
         'added' => ['column' => 'sp.last_watched_at', 'defaultDir' => 'DESC'],
         'listed' => ['column' => 'wl.listed_at', 'defaultDir' => 'DESC'],
     ];
+
+    // "Where am I with this show", from the user's own progress rather than TMDB's status alone.
+    // Started shows without open episodes (those are Continue Watching, see
+    // ContinueWatchingBuilder): waiting for more, or done. Self-canceled (hidden) shows are in
+    // neither, they only show up unfiltered.
+    private const HAS_OPEN = '(sp.completed < sp.aired AND sp.next_episode_first_aired IS NOT NULL AND sp.next_episode_first_aired <= NOW())';
+    private const PROGRESS_CONDITIONS = [
+        // Caught up, but the show is still running: waiting for new episodes/seasons.
+        'waiting' => "sp.hidden = 0 AND sp.completed > 0 AND NOT " . self::HAS_OPEN . " AND s.status NOT IN ('ended', 'canceled')",
+        'done' => "sp.hidden = 0 AND sp.completed > 0 AND NOT " . self::HAS_OPEN . " AND s.status IN ('ended', 'canceled')",
+    ];
+    public const PROGRESS_FILTERS = ['waiting', 'done'];
+
+    // Available = owned (any collected season) or manually flagged as streamable. Public: Continue
+    // Watching tints by the same rule. Expects the `s` (shows) and `st` (streaming_items) aliases.
+    public const AVAILABLE = "(st.added_at IS NOT NULL OR EXISTS (SELECT 1 FROM collection_items ci WHERE ci.item_type = 'show' AND ci.item_tmdb_id = s.tmdb_id))";
 
     private const SELECT_COLUMNS = "SELECT
             s.tmdb_id, s.slug, s.title, s.year, s.overview, s.status, s.network, s.runtime,
@@ -23,6 +44,7 @@ final class ShowRepository
             sp.last_episode_season, sp.last_episode_number,
             sp.next_episode_season, sp.next_episode_number, sp.next_episode_title, sp.next_episode_first_aired,
             wl.listed_at AS watchlist_listed_at,
+            st.added_at AS streaming_added_at,
             r.rating,
             (SELECT GROUP_CONCAT(season_number) FROM collection_items
              WHERE item_type = 'show' AND item_tmdb_id = s.tmdb_id) AS collected_seasons,
@@ -40,6 +62,7 @@ final class ShowRepository
     private const JOIN_LEFT = "
         LEFT JOIN show_progress sp ON sp.show_tmdb_id = s.tmdb_id
         LEFT JOIN watchlist_items wl ON wl.item_type = 'show' AND wl.item_tmdb_id = s.tmdb_id
+        LEFT JOIN streaming_items st ON st.item_type = 'show' AND st.item_tmdb_id = s.tmdb_id
         LEFT JOIN ratings r ON r.item_type = 'show' AND r.tmdb_id = s.tmdb_id
         LEFT JOIN notes n ON n.item_type = 'show' AND n.tmdb_id = s.tmdb_id";
 
@@ -48,6 +71,7 @@ final class ShowRepository
     private const JOIN_INNER = "
         JOIN show_progress sp ON sp.show_tmdb_id = s.tmdb_id
         LEFT JOIN watchlist_items wl ON wl.item_type = 'show' AND wl.item_tmdb_id = s.tmdb_id
+        LEFT JOIN streaming_items st ON st.item_type = 'show' AND st.item_tmdb_id = s.tmdb_id
         LEFT JOIN ratings r ON r.item_type = 'show' AND r.tmdb_id = s.tmdb_id
         LEFT JOIN notes n ON n.item_type = 'show' AND n.tmdb_id = s.tmdb_id";
 
@@ -57,11 +81,11 @@ final class ShowRepository
             'INSERT INTO shows (
                 tmdb_id, slug, title, year, overview, status, network, runtime,
                 first_aired, genres, poster_url, backdrop_url, aired_episodes, certification,
-                imdb_id, vote_average, vote_count, raw_json
+                imdb_id, vote_average, vote_count, raw_json, synced_at
             ) VALUES (
                 :tmdb_id, :slug, :title, :year, :overview, :status, :network, :runtime,
                 :first_aired, :genres, :poster_url, :backdrop_url, :aired_episodes, :certification,
-                :imdb_id, :vote_average, :vote_count, :raw_json
+                :imdb_id, :vote_average, :vote_count, :raw_json, NOW()
             )
             ON DUPLICATE KEY UPDATE
                 slug = VALUES(slug), title = VALUES(title), year = VALUES(year),
@@ -71,7 +95,7 @@ final class ShowRepository
                 backdrop_url = COALESCE(VALUES(backdrop_url), backdrop_url),
                 aired_episodes = VALUES(aired_episodes), certification = VALUES(certification),
                 imdb_id = VALUES(imdb_id), vote_average = VALUES(vote_average), vote_count = VALUES(vote_count),
-                raw_json = VALUES(raw_json)'
+                raw_json = VALUES(raw_json), synced_at = NOW()'
         );
         $stmt->execute($row);
     }
@@ -168,6 +192,21 @@ final class ShowRepository
         return array_map('intval', Database::pdo()->query('SELECT tmdb_id FROM shows')->fetchAll(\PDO::FETCH_COLUMN));
     }
 
+    public function exists(int $tmdbId): bool
+    {
+        $stmt = Database::pdo()->prepare('SELECT 1 FROM shows WHERE tmdb_id = :id');
+        $stmt->execute(['id' => $tmdbId]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    public function getStatus(int $tmdbId): ?string
+    {
+        $stmt = Database::pdo()->prepare('SELECT status FROM shows WHERE tmdb_id = :id');
+        $stmt->execute(['id' => $tmdbId]);
+        $status = $stmt->fetchColumn();
+        return $status !== false ? $status : null;
+    }
+
     public function getAiredEpisodes(int $tmdbId): ?int
     {
         $stmt = Database::pdo()->prepare('SELECT aired_episodes FROM shows WHERE tmdb_id = :id');
@@ -179,11 +218,11 @@ final class ShowRepository
     public function search(array $filters, string $sort = 'title', string $dir = '', string $language = 'en'): array
     {
         [$where, $params] = FilterQueryBuilder::build($filters, 's');
-        $watchlistOnly = !empty($filters['watchlist_only']);
-        $collectionOnly = !empty($filters['collection_only']);
-        // collection_only also needs JOIN_LEFT: a collected-but-never-watched show has no
+        $watchlistOnly = ($filters['view'] ?? null) === 'watchlist';
+        $available = $filters['available'] ?? null;
+        // available also needs JOIN_LEFT: an owned/streamable show that was never synced has no
         // show_progress row, so JOIN_INNER would silently exclude it.
-        $joins = ($watchlistOnly || $collectionOnly) ? self::JOIN_LEFT : self::JOIN_INNER;
+        $joins = ($watchlistOnly || $available === 'yes') ? self::JOIN_LEFT : self::JOIN_INNER;
 
         if (isset($filters['rating_min'])) {
             $where[] = 'r.rating >= :rating_min';
@@ -194,9 +233,21 @@ final class ShowRepository
             $where[] = 'wl.listed_at IS NOT NULL';
         }
 
-        if ($collectionOnly) {
-            // EXISTS, not a join, to avoid duplicating the show row for multi-season-collected shows.
-            $where[] = "EXISTS (SELECT 1 FROM collection_items ci WHERE ci.item_type = 'show' AND ci.item_tmdb_id = s.tmdb_id)";
+        if (isset($filters['progress'])) {
+            $where[] = '(' . self::PROGRESS_CONDITIONS[$filters['progress']] . ')';
+        }
+
+        // Shows the user canceled themselves (hidden) only belong under "All": by TMDB status
+        // they'd otherwise land under "Ongoing", which is exactly what they no longer are.
+        // sp is NULL for never-watched watchlist shows (JOIN_LEFT), those count as not hidden.
+        if (!empty($filters['statuses'])) {
+            $where[] = '(sp.hidden IS NULL OR sp.hidden = 0)';
+        }
+
+        // EXISTS for the collection, not a join, to avoid duplicating the show row for
+        // multi-season-collected shows.
+        if ($available !== null) {
+            $where[] = ($available === 'no' ? 'NOT ' : '') . self::AVAILABLE;
         }
 
         // 'listed' only resolves to a real column when watchlist_items is actually joined --
@@ -211,7 +262,7 @@ final class ShowRepository
 
         $stmt = Database::pdo()->prepare($sql);
         $stmt->execute($params);
-        return array_map(fn ($row) => self::mapRow($row, $language), $stmt->fetchAll());
+        return array_map(fn ($row) => self::mapCard($row, $language), $stmt->fetchAll());
     }
 
     public function findOne(int $tmdbId, string $language = 'en'): ?array
@@ -223,15 +274,39 @@ final class ShowRepository
     }
 
     /** @return string[] */
-    public function distinctGenres(bool $watchlistOnly = false, bool $collectionOnly = false): array
+    /** @param string $view 'watchlist', anything else = all shows */
+    public function distinctGenres(string $view): array
     {
-        $sql = match (true) {
-            $watchlistOnly => "SELECT s.genres FROM shows s JOIN watchlist_items wi ON wi.item_type = 'show' AND wi.item_tmdb_id = s.tmdb_id",
-            $collectionOnly => "SELECT DISTINCT s.genres FROM shows s JOIN collection_items ci ON ci.item_type = 'show' AND ci.item_tmdb_id = s.tmdb_id",
-            default => 'SELECT s.genres FROM shows s JOIN show_progress sp ON sp.show_tmdb_id = s.tmdb_id',
-        };
+        $sql = $view === 'watchlist'
+            ? "SELECT s.genres FROM shows s JOIN watchlist_items wi ON wi.item_type = 'show' AND wi.item_tmdb_id = s.tmdb_id"
+            : 'SELECT s.genres FROM shows s JOIN show_progress sp ON sp.show_tmdb_id = s.tmdb_id';
         $raw = Database::pdo()->query($sql)->fetchAll(\PDO::FETCH_COLUMN);
         return FilterQueryBuilder::distinctGenres($raw);
+    }
+
+    /** The slim shape for list grids: only what a card renders (title, poster, meta line,
+     *  progress bar, availability tint). Overview etc. come with the detail page's own fetch,
+     *  dropping them roughly halves a list response. */
+    private static function mapCard(array $row, string $language): array
+    {
+        $translations = json_decode($row['translations'] ?? '{}', true) ?? [];
+
+        return [
+            'id' => (int) $row['tmdb_id'],
+            'title' => $translations[$language]['title'] ?? $row['title'],
+            'year' => $row['year'] !== null ? (int) $row['year'] : null,
+            'status' => $row['status'],
+            'genres' => json_decode($row['genres'] ?? '[]', true) ?? [],
+            'posterUrl' => $row['poster_url'],
+            'rating' => $row['rating'] !== null ? (int) $row['rating'] : null,
+            'streaming' => $row['streaming_added_at'] !== null,
+            'collectedSeasons' => $row['collected_seasons'] ? array_map('intval', explode(',', $row['collected_seasons'])) : [],
+            'progress' => $row['aired'] !== null ? [
+                'aired' => (int) $row['aired'],
+                'completed' => (int) $row['completed'],
+                'hidden' => (bool) $row['hidden'],
+            ] : null,
+        ];
     }
 
     private static function mapRow(array $row, string $language = 'en'): array
@@ -258,6 +333,7 @@ final class ShowRepository
             'voteCount' => $row['vote_count'] !== null ? (int) $row['vote_count'] : null,
             'rating' => $row['rating'] !== null ? (int) $row['rating'] : null,
             'onWatchlist' => $row['watchlist_listed_at'] !== null,
+            'streaming' => $row['streaming_added_at'] !== null,
             'collectedSeasons' => $row['collected_seasons'] ? array_map('intval', explode(',', $row['collected_seasons'])) : [],
             'note' => $row['note'],
             'inLibrary' => true,

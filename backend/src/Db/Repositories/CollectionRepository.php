@@ -29,6 +29,18 @@ final class CollectionRepository
         )->execute(['item_type' => $itemType, 'tmdb_id' => $tmdbId, 'season_number' => $seasonNumber]);
     }
 
+    /** @param 'show'|'movie' $itemType @param int[] $seasonNumbers */
+    public function deleteSeasons(string $itemType, int $tmdbId, array $seasonNumbers): void
+    {
+        if ($seasonNumbers === []) {
+            return;
+        }
+        $placeholders = implode(',', array_fill(0, count($seasonNumbers), '?'));
+        Database::pdo()->prepare(
+            "DELETE FROM collection_items WHERE item_type = ? AND item_tmdb_id = ? AND season_number IN ({$placeholders})"
+        )->execute([$itemType, $tmdbId, ...$seasonNumbers]);
+    }
+
     /** @param int[] $tmdbIds @return int[] the subset of movie tmdb IDs that are collected */
     public function collectedTmdbIds(array $tmdbIds): array
     {

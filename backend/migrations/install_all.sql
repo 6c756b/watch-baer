@@ -394,3 +394,113 @@ ALTER TABLE movies
     -- live via GET /collections/:id (SyncService::collectionFor()). "tmdb_collection", not
     -- "collection", to avoid colliding with the unrelated local collection_items table.
     ADD COLUMN tmdb_collection JSON NULL AFTER vote_count;
+
+-- ---------------------------------------------------------------------------
+-- 012_synced_at.sql
+-- ---------------------------------------------------------------------------
+
+-- Per-item metadata freshness, replacing the library-wide "last full sync" timestamp as the
+-- trigger for TMDB refreshes. Without a reliable cron, a full sync on the first visit of the day
+-- re-fetched every show/movie even though most of them (ended shows, released movies) practically
+-- never change. Items are now refreshed individually instead: when their detail page is opened
+-- and in small background batches (see SyncService::refreshIfStale()/backgroundRefresh()).
+-- Deliberately NOT the existing updated_at column -- that one also moves on every translation/
+-- season-structure cache write, not only on an actual metadata refresh.
+ALTER TABLE shows
+    ADD COLUMN synced_at DATETIME NULL AFTER raw_json,
+    ADD INDEX idx_shows_synced_at (synced_at);
+
+ALTER TABLE movies
+    ADD COLUMN synced_at DATETIME NULL AFTER raw_json,
+    ADD INDEX idx_movies_synced_at (synced_at);
+
+-- Seeds from the last full sync so existing installs don't refresh their whole library at once
+-- right after upgrading. A NULL result (no full sync ever ran) simply leaves everything due.
+UPDATE shows SET synced_at = (SELECT last_synced_at FROM sync_state WHERE resource = 'full');
+UPDATE movies SET synced_at = (SELECT last_synced_at FROM sync_state WHERE resource = 'full');
+
+-- ---------------------------------------------------------------------------
+-- 013_streaming_providers.sql
+-- ---------------------------------------------------------------------------
+
+-- The user's own streaming subscriptions (TMDB provider ids, JSON array), picked in Settings.
+-- Detail pages highlight these when a title streams on one of them (see MyProviders.svelte).
+ALTER TABLE app_settings ADD COLUMN streaming_providers JSON NULL AFTER theme;
+
+-- ---------------------------------------------------------------------------
+-- 014_streaming_and_watchlist_cleanup.sql
+-- ---------------------------------------------------------------------------
+
+-- Manual "I can watch this via streaming" flag per title, set by the user on the detail page.
+-- Deliberately not derived from TMDB's watch providers (those stay informational). Together
+-- with collection_items it makes a title "available" (see the `available` list filter).
+-- No FK to shows/movies, same as collection_items.
+CREATE TABLE streaming_items (
+    item_type ENUM('show', 'movie') NOT NULL,
+    item_tmdb_id INT UNSIGNED NOT NULL,
+    added_at DATETIME NOT NULL,
+    PRIMARY KEY (item_type, item_tmdb_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The watchlist now means "want to see, not started yet": the first watched episode/movie takes
+-- a title off it, and owning an unwatched title puts it on (see SyncService). Bring existing
+-- data in line with that once.
+
+-- Unstarted shows that were only "added to the library" (a concept that's gone).
+INSERT IGNORE INTO watchlist_items (item_type, item_tmdb_id, listed_at)
+SELECT 'show', sp.show_tmdb_id, NOW() FROM show_progress sp WHERE sp.completed = 0;
+
+-- Collected but unwatched titles.
+INSERT IGNORE INTO watchlist_items (item_type, item_tmdb_id, listed_at)
+SELECT 'movie', m.tmdb_id, NOW()
+FROM movies m JOIN collection_items ci ON ci.item_type = 'movie' AND ci.item_tmdb_id = m.tmdb_id
+WHERE m.watched_at IS NULL;
+
+INSERT IGNORE INTO watchlist_items (item_type, item_tmdb_id, listed_at)
+SELECT DISTINCT 'show', ci.item_tmdb_id, NOW()
+FROM collection_items ci LEFT JOIN show_progress sp ON sp.show_tmdb_id = ci.item_tmdb_id
+WHERE ci.item_type = 'show' AND COALESCE(sp.completed, 0) = 0;
+
+-- Already started/watched titles don't belong on the watchlist anymore.
+DELETE wl FROM watchlist_items wl JOIN show_progress sp ON sp.show_tmdb_id = wl.item_tmdb_id
+WHERE wl.item_type = 'show' AND sp.completed > 0;
+
+DELETE wl FROM watchlist_items wl JOIN movies m ON m.tmdb_id = wl.item_tmdb_id
+WHERE wl.item_type = 'movie' AND m.watched_at IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- 015_prune_watched_availability.sql
+-- ---------------------------------------------------------------------------
+
+-- "Owned" and "I can stream this" now only mean "still left to watch": SyncService drops a
+-- season from the collection once it's fully watched, a watched movie's collection/streaming
+-- marks, and an ended show's streaming mark once it's fully watched. Applies that to existing data.
+
+-- Fully watched collected seasons (episode count from the cached season structure).
+DELETE ci FROM collection_items ci
+JOIN shows s ON s.tmdb_id = ci.item_tmdb_id
+JOIN JSON_TABLE(s.season_structure, '$.seasons[*]' COLUMNS (
+    season_number INT PATH '$.number',
+    episodes JSON PATH '$.episodes'
+)) jt ON jt.season_number = ci.season_number
+WHERE ci.item_type = 'show'
+  AND JSON_LENGTH(jt.episodes) > 0
+  AND JSON_LENGTH(jt.episodes) <= (
+      SELECT COUNT(*) FROM episode_watches ew
+      WHERE ew.show_tmdb_id = ci.item_tmdb_id AND ew.season_number = ci.season_number
+  );
+
+-- Fully watched ended/canceled shows.
+DELETE st FROM streaming_items st
+JOIN shows s ON s.tmdb_id = st.item_tmdb_id
+JOIN show_progress sp ON sp.show_tmdb_id = st.item_tmdb_id
+WHERE st.item_type = 'show'
+  AND s.status IN ('ended', 'canceled')
+  AND sp.completed > 0 AND sp.completed >= sp.aired;
+
+-- Watched movies.
+DELETE ci FROM collection_items ci JOIN movies m ON m.tmdb_id = ci.item_tmdb_id
+WHERE ci.item_type = 'movie' AND m.watched_at IS NOT NULL;
+
+DELETE st FROM streaming_items st JOIN movies m ON m.tmdb_id = st.item_tmdb_id
+WHERE st.item_type = 'movie' AND m.watched_at IS NOT NULL;

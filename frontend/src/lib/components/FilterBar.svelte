@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { LibraryFilters } from "../api/library";
   import { translateGenre } from "../utils/genres";
+  import { statusModes, statusModeOf, statusesFor } from "../utils/statusFilter";
   import { language } from "../stores/settings";
   import { t } from "../i18n";
 
@@ -16,9 +17,6 @@
     sortOptions: { value: string; label: string }[];
   } = $props();
 
-  const ongoingStatuses = ["returning series", "in production"];
-  const endedStatuses = ["ended", "canceled"];
-
   function toggleGenre(genre: string) {
     const current = filters.genres ?? [];
     filters.genres = current.includes(genre)
@@ -26,17 +24,17 @@
       : [...current, genre];
   }
 
-  function isStatusMode(statuses: string[] | undefined, mode: string[]): boolean {
-    if (!statuses || statuses.length !== mode.length) return false;
-    return mode.every((s) => statuses.includes(s));
-  }
-
-  function setStatusMode(mode: "all" | "ongoing" | "ended") {
-    filters.statuses = mode === "ongoing" ? ongoingStatuses : mode === "ended" ? endedStatuses : undefined;
-  }
-
+  // Only clears this bar's own filters -- the page's view/progress/availability stay.
   function resetFilters() {
-    filters = { sort: filters.sort, dir: filters.dir };
+    filters = {
+      ...filters,
+      genres: undefined,
+      statuses: undefined,
+      yearMin: undefined,
+      yearMax: undefined,
+      ratingMin: undefined,
+      search: undefined,
+    };
   }
 
   let expanded = $state(false);
@@ -84,9 +82,9 @@
 
   {#if showStatusToggle}
     <div class="row gap-s">
-      <button class="btn {!filters.statuses ? 'btn-primary' : 'btn-secondary'}" onclick={() => setStatusMode("all")}>{$t("filter.all")}</button>
-      <button class="btn {isStatusMode(filters.statuses, ongoingStatuses) ? 'btn-primary' : 'btn-secondary'}" onclick={() => setStatusMode("ongoing")}>{$t("filter.ongoing")}</button>
-      <button class="btn {isStatusMode(filters.statuses, endedStatuses) ? 'btn-primary' : 'btn-secondary'}" onclick={() => setStatusMode("ended")}>{$t("filter.ended")}</button>
+      {#each statusModes as { mode, key } (mode)}
+        <button class="btn {statusModeOf(filters.statuses) === mode ? 'btn-primary' : 'btn-secondary'}" onclick={() => (filters.statuses = statusesFor(mode))}>{$t(key)}</button>
+      {/each}
     </div>
   {/if}
 
@@ -133,15 +131,6 @@
           <option value={r}>{r}+</option>
         {/each}
       </select>
-    </label>
-
-    <label class="row gap-xs text-muted text-sm">
-      <input
-        type="checkbox"
-        checked={filters.collectionOnly ?? false}
-        onchange={(e) => (filters.collectionOnly = e.currentTarget.checked || undefined)}
-      />
-      {$t("library.collectionOnly")}
     </label>
 
     <button class="btn btn-secondary" onclick={resetFilters}>{$t("filter.reset")}</button>

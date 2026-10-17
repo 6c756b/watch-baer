@@ -15,7 +15,7 @@
     status,
     progress,
     showProgress = true,
-    collectionStatus,
+    available = false,
     onRemove,
   }: {
     href: string;
@@ -27,7 +27,8 @@
     status?: string | null;
     progress?: { aired: number; completed: number; hidden?: boolean } | null;
     showProgress?: boolean;
-    collectionStatus?: "none" | "ok" | "behind";
+    /** Owned or streamable, shown as a dog-ear. */
+    available?: boolean;
     onRemove?: () => void;
   } = $props();
 
@@ -47,22 +48,10 @@
 </script>
 
 <div class="library-card-wrap">
-  {#if collectionStatus && collectionStatus !== "none"}
-    <span
-      class="fold"
-      class:fold-behind={collectionStatus === "behind"}
-      title={$t(collectionStatus === "behind" ? "detail.inCollectionBehind" : "detail.inCollection")}
-      aria-label={$t(collectionStatus === "behind" ? "detail.inCollectionBehind" : "detail.inCollection")}
-    >
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 12l5 5L22 6" />
-      </svg>
-    </span>
-  {/if}
   {#if rating}
     <span class="badge poster-badge" class:rating-badge-with-remove={!!onRemove}>★ {rating}</span>
   {/if}
-  <a {href} use:link class="card library-card stack gap-s">
+  <a {href} use:link class="card library-card stack gap-s" class:card-available={available} title={available ? $t("availability.available") : undefined}>
     <div class="poster">
       {#if posterUrl}
         <img src={posterUrl} alt={$t("detail.posterAlt", { title })} loading="lazy" />
@@ -162,60 +151,11 @@
     transition: transform var(--transition-fast) ease;
   }
 
-  /* Dog-ear in the top-left corner -- inset by 1px/rounded to match .library-card's own
-     1px border + border-radius (inherited from .card in app.css), otherwise the triangle's
-     sharp corner pokes out past the card's rounded, bordered edge by a px or two. A property
-     of the card rather than a sticker on top of it, and deliberately in --primary to read as
-     the same "positive/complete" cue as the progress bar / primary buttons. pointer-events:
-     none so it never creates a dead click zone over the poster link underneath. */
-  .fold {
-    position: absolute;
-    top: 1px;
-    left: 1px;
-    width: 34px;
-    height: 34px;
-    overflow: hidden;
-    border-top-left-radius: var(--radius);
-    pointer-events: none;
-    z-index: 1;
-    transition: transform var(--transition-fast) ease;
-  }
-
   /* .library-card's own hover-lift (below) only moves the <a> itself -- these badges are
      siblings (kept out of the anchor deliberately, see the click-through gotcha), so without
      this they'd stay put while the poster lifts underneath them and visibly detach. */
-  .library-card-wrap:has(.library-card:hover) .fold,
   .library-card-wrap:has(.library-card:hover) .poster-badge {
     transform: translateY(-2px);
-  }
-
-  .fold::before {
-    content: "";
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    border-style: solid;
-    border-width: 34px 34px 0 0;
-    border-color: var(--primary) transparent transparent transparent;
-    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
-  }
-
-  /* Caught up on watching but the collection hasn't kept pace (a newer season isn't owned
-     yet) -- same shape, --warning instead of --primary as the "you might want to buy this"
-     cue, distinct from the default "collection is fine" green. */
-  .fold-behind::before {
-    border-color: var(--warning) transparent transparent transparent;
-  }
-
-  .fold svg {
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    width: 12px;
-    height: 12px;
-    color: #fff;
   }
 
   .remove-badge {
@@ -232,19 +172,6 @@
 
   .remove-badge:hover {
     background: var(--danger);
-  }
-
-  .progress-track {
-    margin-top: auto;
-    height: 4px;
-    border-radius: 999px;
-    background: var(--border);
-    overflow: hidden;
-  }
-
-  .progress-fill {
-    height: 100%;
-    background: var(--primary);
   }
 
   /* 455px, not the usual 640px breakpoint: the shared .grid (minmax(200px, 1fr), 24px gap,

@@ -4,22 +4,23 @@ namespace WatchBaer\Sync;
 
 use WatchBaer\Db\Database;
 use WatchBaer\Db\Repositories\SettingsRepository;
-use WatchBaer\Db\Repositories\SyncStateRepository;
+use WatchBaer\Db\Repositories\ShowRepository;
 
 final class ContinueWatchingBuilder
 {
-    // The primary sync mechanism is now the nightly cronjob (see
-    // WatchBaer\Cron\NightlySyncJob); 26h buffer over its 24h cadence -- this only kicks in
-    // as a fallback here if the cron has failed to run for a longer stretch.
-    private const STALE_MINUTES = 26 * 60;
     private const BASE_QUERY = "SELECT
             s.tmdb_id, s.slug, s.title, s.translations, s.poster_url, s.backdrop_url, s.genres,
             sp.aired, sp.completed, sp.last_watched_at,
             sp.next_episode_season, sp.next_episode_number,
-            sp.next_episode_title, sp.next_episode_first_aired
+            sp.next_episode_title, sp.next_episode_first_aired,
+            " . ShowRepository::AVAILABLE . " AS available
         FROM show_progress sp
         JOIN shows s ON s.tmdb_id = sp.show_tmdb_id
-        WHERE sp.completed < sp.aired
+        LEFT JOIN streaming_items st ON st.item_type = 'show' AND st.item_tmdb_id = s.tmdb_id
+        -- completed > 0: only shows actually started. Watchlisted or library-only shows also
+        -- get a show_progress row (with 0 watched), but they aren't something to continue.
+        WHERE sp.completed > 0
+          AND sp.completed < sp.aired
           AND sp.next_episode_first_aired IS NOT NULL
           AND sp.next_episode_first_aired <= NOW()
           AND sp.hidden = 0";
@@ -59,7 +60,9 @@ final class ContinueWatchingBuilder
             'posterUrl' => $row['poster_url'],
             'backdropUrl' => $row['backdrop_url'],
             'genres' => json_decode($row['genres'] ?? '[]', true) ?? [],
-            'newEpisodesCount' => (int) $row['aired'] - (int) $row['completed'],
+            'aired' => (int) $row['aired'],
+            'completed' => (int) $row['completed'],
+            'available' => (bool) $row['available'],
             'lastWatchedAt' => $row['last_watched_at'],
             'nextEpisode' => [
                 'season' => (int) $row['next_episode_season'],
@@ -68,12 +71,5 @@ final class ContinueWatchingBuilder
                 'firstAired' => $row['next_episode_first_aired'],
             ],
         ];
-    }
-
-    /** Whether the last full sync is older than STALE_MINUTES -- the frontend then triggers
-     *  POST /sync/full itself in the background, instead of this request waiting for it. */
-    public function isStale(): bool
-    {
-        return (new SyncStateRepository())->isStale('full', self::STALE_MINUTES);
     }
 }

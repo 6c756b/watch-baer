@@ -68,5 +68,10 @@ final class AppAuth
         if (!self::isAuthenticated()) {
             Response::error(401, 'not_authenticated');
         }
+        // PHP holds an exclusive lock on the session file until the request ends, which
+        // serializes every request of this session behind a long-running one (e.g. a sync):
+        // the whole UI hung on loading skeletons until it finished. Protected routes only read
+        // the session, so release the lock right after the check. $_SESSION stays readable.
+        session_write_close();
     }
 }

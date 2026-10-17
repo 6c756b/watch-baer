@@ -3,13 +3,14 @@
   import { currentPath, link, matchPath, navigate } from "./lib/router";
   import { session } from "./lib/stores/session";
   import { fetchSession } from "./lib/api/auth";
-  import { language, availableLanguages, theme } from "./lib/stores/settings";
+  import { language, availableLanguages, theme, streamingProviders } from "./lib/stores/settings";
   import { fetchSettings } from "./lib/api/settings";
+  import { startBackgroundRefresh } from "./lib/stores/backgroundRefresh";
   import { t } from "./lib/i18n";
-  import ContinueWatching from "./routes/ContinueWatching.svelte";
-  import Watchlist from "./routes/Watchlist.svelte";
+  import ShowsPage, { type ShowsTab } from "./routes/ShowsPage.svelte";
+  import MoviesPage from "./routes/MoviesPage.svelte";
+  import type { ListView } from "./lib/api/library";
   import Search from "./routes/Search.svelte";
-  import Library from "./routes/Library.svelte";
   import ShowDetail from "./routes/ShowDetail.svelte";
   import MovieDetail from "./routes/MovieDetail.svelte";
   import PersonDetail from "./routes/PersonDetail.svelte";
@@ -19,17 +20,62 @@
   import ScrollToTop from "./lib/components/ScrollToTop.svelte";
 
   const navItems = [
-    { href: "/", key: "nav.continueWatching", icon: "play" },
-    { href: "/watchlist", key: "nav.watchlist", icon: "bookmark" },
-    { href: "/library", key: "nav.library", icon: "grid" },
+    { href: "/", key: "nav.shows", icon: "tv" },
+    { href: "/movies", key: "nav.movies", icon: "film" },
     { href: "/search", key: "nav.search", icon: "search" },
     { href: "/settings", key: "nav.settings", icon: "sliders" },
   ];
+
+  const showsTabs: Record<string, ShowsTab> = {
+    "/": "continue",
+    "/shows/watchlist": "watchlist",
+    "/shows/waiting": "waiting",
+    "/shows/done": "done",
+    "/shows/all": "all",
+  };
+  const moviesTabs: Record<string, ListView> = {
+    "/movies": "watchlist",
+    "/movies/watched": "watched",
+    "/movies/all": "all",
+  };
+
+  /** A section stays highlighted on its tabs and on the detail pages of its type. */
+  function isActive(href: string, path: string): boolean {
+    if (href === "/") return path in showsTabs || path.startsWith("/show/");
+    if (href === "/movies") return path in moviesTabs || path.startsWith("/movie/");
+    return path === href;
+  }
+
+  /** The old Watchlist/Library pages (pre type split) -- keeps bookmarks and the homescreen
+   *  app's last URL working. Generic list filters carry over, the old type/collection/progress
+   *  params are expressed by the target route instead. */
+  function legacyRedirect(path: string): string | null {
+    if (path !== "/watchlist" && path !== "/library") return null;
+    const params = new URLSearchParams(window.location.search);
+    const movies = params.get("type") === "movies";
+    const progress = params.get("progress");
+    let target: string;
+    if (path === "/watchlist") {
+      target = movies ? "/movies" : "/shows/watchlist";
+    } else if (movies) {
+      target = "/movies/watched";
+    } else {
+      target = progress === "waiting" || progress === "done" ? `/shows/${progress}` : progress === "watching" ? "/" : "/shows/all";
+    }
+    for (const key of ["type", "collection", "progress"]) params.delete(key);
+    const query = params.toString();
+    return query ? `${target}?${query}` : target;
+  }
 
   let settingsLoaded = false;
 
   onMount(() => {
     fetchSession();
+  });
+
+  $effect(() => {
+    const target = legacyRedirect($currentPath);
+    if (target) navigate(target, true);
   });
 
   $effect(() => {
@@ -42,10 +88,12 @@
 
     if ($session.authenticated && !settingsLoaded) {
       settingsLoaded = true;
+      startBackgroundRefresh();
       fetchSettings().then((s) => {
         language.set(s.language);
         availableLanguages.set(s.availableLanguages);
         theme.set(s.theme);
+        streamingProviders.set(s.streamingProviders);
       });
     }
   });
@@ -65,20 +113,25 @@
   let showId = $derived(matchPath("/show/:id", $currentPath));
   let movieId = $derived(matchPath("/movie/:id", $currentPath));
   let personId = $derived(matchPath("/person/:id", $currentPath));
+  let showsTab = $derived<ShowsTab | undefined>(showsTabs[$currentPath]);
+  let moviesTab = $derived<ListView | undefined>(moviesTabs[$currentPath]);
 </script>
 
-{#snippet navIcon(icon)}
+{#snippet navIcon(icon: string)}
   <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    {#if icon === "play"}
-      <circle cx="12" cy="12" r="9" />
-      <path d="M10 8.5l5 3.5-5 3.5z" fill="currentColor" stroke="none" />
-    {:else if icon === "bookmark"}
-      <path d="M7 4.5A1.5 1.5 0 0 1 8.5 3h7A1.5 1.5 0 0 1 17 4.5V20l-5-3.5L7 20V4.5Z" />
-    {:else if icon === "grid"}
-      <rect x="3.5" y="3.5" width="7" height="7" rx="1" />
-      <rect x="13.5" y="3.5" width="7" height="7" rx="1" />
-      <rect x="3.5" y="13.5" width="7" height="7" rx="1" />
-      <rect x="13.5" y="13.5" width="7" height="7" rx="1" />
+    {#if icon === "tv"}
+      <rect x="3" y="6" width="18" height="12" rx="2" />
+      <path d="M9 2.5l3 3.5 3-3.5" />
+      <line x1="8" y1="21" x2="16" y2="21" />
+    {:else if icon === "film"}
+      <rect x="3.5" y="3.5" width="17" height="17" rx="2" />
+      <line x1="7.5" y1="3.5" x2="7.5" y2="20.5" />
+      <line x1="16.5" y1="3.5" x2="16.5" y2="20.5" />
+      <line x1="3.5" y1="12" x2="20.5" y2="12" />
+      <line x1="3.5" y1="7.75" x2="7.5" y2="7.75" />
+      <line x1="3.5" y1="16.25" x2="7.5" y2="16.25" />
+      <line x1="16.5" y1="7.75" x2="20.5" y2="7.75" />
+      <line x1="16.5" y1="16.25" x2="20.5" y2="16.25" />
     {:else if icon === "search"}
       <circle cx="11" cy="11" r="7" />
       <line x1="16.5" y1="16.5" x2="21" y2="21" />
@@ -103,7 +156,7 @@
       </a>
       <div class="row gap-m nav-links">
         {#each navItems as item}
-          <a href={item.href} use:link class:active={$currentPath === item.href} aria-label={$t(item.key)}>
+          <a href={item.href} use:link class:active={isActive(item.href, $currentPath)} aria-label={$t(item.key)}>
             {@render navIcon(item.icon)}
             <span class="nav-label">{$t(item.key)}</span>
           </a>
@@ -116,7 +169,7 @@
          visible, matching how this app gets used day-to-day: installed as a homescreen webapp. -->
     <nav class="bottom-nav">
       {#each navItems as item}
-        <a href={item.href} use:link class:active={$currentPath === item.href}>
+        <a href={item.href} use:link class:active={isActive(item.href, $currentPath)}>
           {@render navIcon(item.icon)}
           <span class="bottom-nav-label">{$t(item.key)}</span>
         </a>
@@ -125,12 +178,11 @@
   {/if}
 
   <main>
-    {#if $currentPath === "/"}
-      <ContinueWatching />
-    {:else if $currentPath === "/watchlist"}
-      <Watchlist />
-    {:else if $currentPath === "/library"}
-      <Library />
+    {#if showsTab}
+      <!-- One branch for all show tabs, so switching tabs doesn't remount the page. -->
+      <ShowsPage tab={showsTab} />
+    {:else if moviesTab}
+      <MoviesPage tab={moviesTab} />
     {:else if $currentPath === "/search"}
       <Search />
     {:else if showId}
@@ -143,8 +195,8 @@
       <Settings />
     {:else if $currentPath === "/login"}
       <Login />
-    {:else}
-      <ContinueWatching />
+    {:else if !legacyRedirect($currentPath)}
+      <ShowsPage tab="continue" />
     {/if}
   </main>
 {/if}
@@ -221,13 +273,18 @@
     flex: 1;
     flex-direction: column;
     justify-content: center;
-    gap: 2px;
-    padding: var(--space-xs) 2px;
+    gap: var(--space-xs);
+    padding: var(--space-s) 2px;
     border-radius: 0;
   }
 
+  .bottom-nav .nav-icon {
+    width: 40px;
+    height: 40px;
+  }
+
   .bottom-nav-label {
-    font-size: 0.7rem;
+    font-size: 0.8rem;
     text-align: center;
     line-height: 1.1;
   }
@@ -257,6 +314,7 @@
       left: 0;
       right: 0;
       z-index: 10;
+      min-height: var(--bottom-nav-height);
       background: var(--bg);
       border-top: 1px solid var(--border);
       border-bottom: none;
@@ -264,7 +322,7 @@
     }
 
     main {
-      padding-bottom: calc(64px + env(safe-area-inset-bottom));
+      padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
     }
   }
 </style>

@@ -8,11 +8,12 @@ use WatchBaer\Db\Repositories\SyncStateRepository;
 use WatchBaer\Sync\SyncService;
 
 /**
- * Syncs once per night instead of on every page load. The combination of the hour window
- * (only active at night) and the 20h staleness check (already in place for the frontend
- * fallback) reliably adds up to "once per night", even if the host's cron fires multiple
- * times within the window -- after the first successful run, isStale(20h) stays false for
- * the rest of the window and the following day.
+ * Optional: the app keeps itself fresh without any cron (per-item refresh on detail page open
+ * plus small background batches, see SyncService::refreshIfStale()/backgroundRefresh()). For
+ * hosts that do have a cron slot, this additionally runs a full sync once per night. The hour
+ * window plus the 20h staleness check reliably add up to "once per night", even if the host's
+ * cron fires multiple times within the window -- after the first successful run, isStale(20h)
+ * stays false for the rest of the window and the following day.
  */
 final class NightlySyncJob
 {

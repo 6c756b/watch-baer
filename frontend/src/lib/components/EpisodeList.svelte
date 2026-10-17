@@ -14,9 +14,10 @@
   /** Called after a watch/unwatch/season/collection mutation succeeds, so the parent (e.g.
    *  the show's progress summary card and collectedSeasons prop) can refresh itself -- this
    *  component only reloads its own shape/progress state. */
+  // `version`: bumped by the parent after a metadata refresh, reloads shape/progress in place.
   let {
-    showId, collectedSeasons, onWatchChange,
-  }: { showId: number; collectedSeasons: number[]; onWatchChange?: () => void } = $props();
+    showId, collectedSeasons, version = 0, onWatchChange,
+  }: { showId: number; collectedSeasons: number[]; version?: number; onWatchChange?: () => void } = $props();
 
   // Shape (season/episode numbers, titles, year) and progress (watched status) load
   // independently and are never awaited against each other -- shape usually resolves near
@@ -73,6 +74,7 @@
   }
 
   $effect(() => {
+    void version;
     loadShape();
     loadProgress();
   });
@@ -242,8 +244,10 @@
                 <span>{episode.title ?? $t("episodes.episodeFallback", { n: episode.number })}</span>
               </button>
             {/each}
-            <div class="row gap-s wrap season-actions">
-              {#if !seasonFullyWatched}
+            <!-- A fully watched season needs no actions: marking is done, and owning it no longer
+                 matters (watched seasons leave the collection, see SyncService). -->
+            {#if !seasonFullyWatched}
+              <div class="row gap-s wrap season-actions">
                 <button
                   class="btn btn-primary btn-sm"
                   disabled={pending === `season-${season.number}` || sp === "loading" || sp === "unavailable"}
@@ -254,20 +258,21 @@
                   </svg>
                   {pending === `season-${season.number}` ? $t("common.markingWatched") : $t("episodes.markSeasonWatched")}
                 </button>
-              {/if}
-              <button
-                class="btn btn-sm {season.collected ? 'btn-secondary' : 'btn-primary'}"
-                disabled={pending === `collect-season-${season.number}`}
-                onclick={() => toggleSeasonCollected(season.number, season.collected)}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <rect x="4" y="7" width="16" height="12" rx="1.5" />
-                  <path d="M4 7l1.6-3h12.8L20 7" />
-                  <line x1="9.5" y1="12" x2="14.5" y2="12" />
-                </svg>
-                {season.collected ? $t("episodes.uncollectSeason") : $t("episodes.collectSeason")}
-              </button>
-            </div>
+                <button
+                  class="btn btn-sm {season.collected ? 'btn-primary' : 'btn-secondary'}"
+                  aria-pressed={season.collected}
+                  disabled={pending === `collect-season-${season.number}`}
+                  onclick={() => toggleSeasonCollected(season.number, season.collected)}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="4" y="7" width="16" height="12" rx="1.5" />
+                    <path d="M4 7l1.6-3h12.8L20 7" />
+                    <line x1="9.5" y1="12" x2="14.5" y2="12" />
+                  </svg>
+                  {$t("episodes.seasonCollected")}
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
       </div>

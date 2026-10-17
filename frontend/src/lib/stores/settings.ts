@@ -13,6 +13,9 @@ export const availableLanguages = writable<LanguageOption[]>([]);
 // setting on its own.
 export const theme = writable<Theme>(null);
 
+/** TMDB provider ids of the user's own streaming subscriptions, see MyProviders.svelte. */
+export const streamingProviders = writable<number[]>([]);
+
 const systemPrefersDark = readable(
   typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches,
   (set) => {
