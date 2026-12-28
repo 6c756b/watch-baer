@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Db;
 
 /** Builds the shared WHERE clause for show/movie library filters (genre, status, year, search). */
@@ -53,7 +55,7 @@ final class FilterQueryBuilder
         return [$where, $params];
     }
 
-    /** @param string[] $rawGenreArrays JSON-encoded genres columns (one per row) */
+    /** @param array<string|null> $rawGenreArrays JSON-encoded genres columns (one per row) */
     public static function distinctGenres(array $rawGenreArrays): array
     {
         $genres = [];

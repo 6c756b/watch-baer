@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Support;
 
 /** Single source of truth for the app version -- the VERSION file at the repo root

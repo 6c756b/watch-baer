@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Db\Repositories;
 
 use WatchBaer\Db\Database;

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Support;
 
 /** Curated language list with TMDB locale mapping. 'en' is always available (Trakt's original language). */
