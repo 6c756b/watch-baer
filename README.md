@@ -74,7 +74,8 @@
 
 | Layer     | Stack                                                              |
 | --------- | ------------------------------------------------------------------- |
-| Frontend  | [Svelte 5](https://svelte.dev) + TypeScript, [Vite](https://vite.dev), no SvelteKit (static SPA build) |
+| Frontend  | `frontend-new/`: [SvelteKit](https://svelte.dev/docs/kit) as a static SPA, TypeScript, [TanStack Query](https://tanstack.com/query) with a persistent cache |
+| Old frontend | `frontend/`: [Svelte 5](https://svelte.dev) + TypeScript, [Vite](https://vite.dev), no SvelteKit. Still works, will be removed eventually |
 | Backend   | Plain PHP 8.1+, no framework, no Composer — a tiny router + PSR-4-style autoloader |
 | Database  | MySQL 8.0.4+ or MariaDB 10.6+ (migrations use `JSON_TABLE`)         |
 | Data      | [TMDB API](https://developer.themoviedb.org/) (sole metadata source); watched status, ratings, watchlist and collection are stored purely locally |
@@ -85,7 +86,7 @@
 
 - PHP 8.1+ with the `pdo_mysql` and `curl` extensions
 - MySQL 8.0.4+ or MariaDB 10.6+ (`JSON_TABLE` support is required by the migrations)
-- Node.js 20+
+- Node.js 22.17+
 - A [TMDB API key](https://www.themoviedb.org/settings/api) (v3 auth) — free, no OAuth, no approval wait
 
 ### Local setup
@@ -125,19 +126,30 @@ mysql -u root -p your_database < backend/migrations/013_streaming_providers.sql
 # expected, those rows are skipped on purpose.
 mysql -u root -p your_database < backend/migrations/014_streaming_and_watchlist_cleanup.sql
 mysql -u root -p your_database < backend/migrations/015_prune_watched_availability.sql
+mysql -u root -p your_database < backend/migrations/016_drop_raw_json.sql
 
 # Frontend dependencies
-cd frontend && npm install && cd ..
+cd frontend-new && npm install && cd ..
 
-# Start both dev servers (PHP on :8000, Vite on :5173)
+# Start both dev servers (PHP on :8000, Vite on :5174)
 ./dev/start.sh
 ```
 
-Open `http://localhost:5173` and log in with the password you hashed above.
+Open `http://localhost:5174` and log in with the password you hashed above.
+
+`./dev/start.sh --old` starts the old frontend on `http://localhost:5173` instead (run `npm install` in
+`frontend/` first). Both can run at the same time and share one backend.
+
+### Tests
+
+`./dev/test.sh` runs the automated tests in `tests/` (API and browser). It starts its own MySQL
+(`mysqld` has to be installed) and a stand-in for TMDB, so neither your data nor your API key is
+used. `./dev/test.sh --project api` skips the browser. `npm run check` and `npm run lint` in
+`frontend-new/` check types and code style.
 
 ### Deploying
 
-`deploy/deploy.sh` builds the frontend and stages a ready-to-upload folder (`dist-ftp/`) with both the frontend build and the backend — optionally uploading it straight via FTP if `deploy/.env` (copy from `deploy/.env.example`) is configured with host credentials and `lftp` is installed. Without either, it still does the build + staging so you can upload the result with any FTP client. See `deploy/.env.example` for the `BASE_PATH` setting if you're hosting in a subfolder rather than at the domain root.
+`deploy/deploy.sh` builds the new frontend (`--old` for the old one) and stages a ready-to-upload folder (`dist-ftp/`) with both the frontend build and the backend — optionally uploading it straight via FTP if `deploy/.env` (copy from `deploy/.env.example`) is configured with host credentials and `lftp` is installed. Without either, it still does the build + staging so you can upload the result with any FTP client. See `deploy/.env.example` for the `BASE_PATH` setting if you're hosting in a subfolder rather than at the domain root.
 
 `backend/config/config.php` is deliberately never part of the automated upload — it holds your secrets and is uploaded once, by hand.
 
@@ -156,3 +168,5 @@ Issues and pull requests are welcome. This is a small, opinionated codebase with
 ## License
 
 [MIT](LICENSE)
+
+The new frontend uses the font Schibsted Grotesk under the [SIL Open Font License](frontend-new/src/fonts/LICENSE).

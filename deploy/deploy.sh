@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the frontend, stages frontend + backend into dist-ftp/ and uploads it
+# Builds a frontend, stages frontend + backend into dist-ftp/ and uploads it
 # via lftp, if available and deploy/.env is configured.
+#
+#   ./deploy/deploy.sh         new frontend (frontend-new/)
+#   ./deploy/deploy.sh --old   old frontend (frontend/)
+#
+# Only one of them is online at a time, both use the same API and database.
 # config.php is deliberately NOT synced -- it's only uploaded once,
 # manually, on the server.
+
+case "${1:-}" in
+  "") FRONTEND=new ;;
+  --old) FRONTEND=old ;;
+  *) echo "Unbekannte Option: $1 (erlaubt: --old)" >&2; exit 1 ;;
+esac
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 STAGE_DIR="$ROOT_DIR/dist-ftp"
@@ -15,14 +26,27 @@ if [ -f "$ROOT_DIR/deploy/.env" ]; then
   source "$ROOT_DIR/deploy/.env"
 fi
 
-echo "Der Traktor rollt: Frontend wird gebaut..."
-(cd "$ROOT_DIR/frontend" && VITE_BASE_PATH="${BASE_PATH:-}" npm run build)
+if [ "$FRONTEND" = old ]; then
+  echo "Der Traktor rollt: Altes Frontend wird gebaut..."
+  FRONTEND_DIR="$ROOT_DIR/frontend"
+  BUILD_DIR="$FRONTEND_DIR/dist"
+else
+  echo "Der Waschbaer packt an: Neues Frontend wird gebaut..."
+  FRONTEND_DIR="$ROOT_DIR/frontend-new"
+  BUILD_DIR="$FRONTEND_DIR/build"
+fi
+[ -d "$FRONTEND_DIR/node_modules" ] || (cd "$FRONTEND_DIR" && npm ci)
+# The two builds expect the subfolder under different names.
+(cd "$FRONTEND_DIR" && BASE_PATH="${BASE_PATH:-}" VITE_BASE_PATH="${BASE_PATH:-}" npm run build)
 
 echo "Staging-Verzeichnis wird zusammengestellt..."
 rm -rf "$STAGE_DIR"
 mkdir -p "$STAGE_DIR/api"
 
-cp -R "$ROOT_DIR/frontend/dist/." "$STAGE_DIR/"
+cp -R "$BUILD_DIR/." "$STAGE_DIR/"
+if [ "$FRONTEND" = old ]; then
+  cp "$ROOT_DIR/deploy/retired-service-worker.js" "$STAGE_DIR/service-worker.js"
+fi
 cp "$ROOT_DIR/VERSION" "$STAGE_DIR/VERSION"
 
 cp "$ROOT_DIR/backend/index.php" "$STAGE_DIR/api/index.php"
