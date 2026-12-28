@@ -45,11 +45,11 @@ final class MovieRepository
             'INSERT INTO movies (
                 tmdb_id, slug, title, year, overview, status, genres,
                 poster_url, backdrop_url, runtime, released, certification,
-                imdb_id, vote_average, vote_count, tmdb_collection, raw_json, watched_at, synced_at
+                imdb_id, vote_average, vote_count, tmdb_collection, watched_at, synced_at
             ) VALUES (
                 :tmdb_id, :slug, :title, :year, :overview, :status, :genres,
                 :poster_url, :backdrop_url, :runtime, :released, :certification,
-                :imdb_id, :vote_average, :vote_count, :tmdb_collection, :raw_json, :watched_at, NOW()
+                :imdb_id, :vote_average, :vote_count, :tmdb_collection, :watched_at, NOW()
             )
             ON DUPLICATE KEY UPDATE
                 slug = VALUES(slug), title = VALUES(title), year = VALUES(year),
@@ -60,7 +60,6 @@ final class MovieRepository
                 certification = VALUES(certification),
                 imdb_id = VALUES(imdb_id), vote_average = VALUES(vote_average), vote_count = VALUES(vote_count),
                 tmdb_collection = VALUES(tmdb_collection),
-                raw_json = VALUES(raw_json),
                 watched_at = COALESCE(VALUES(watched_at), watched_at),
                 synced_at = NOW()'
         );

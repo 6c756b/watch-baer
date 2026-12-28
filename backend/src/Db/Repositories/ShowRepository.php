@@ -83,11 +83,11 @@ final class ShowRepository
             'INSERT INTO shows (
                 tmdb_id, slug, title, year, overview, status, network, runtime,
                 first_aired, genres, poster_url, backdrop_url, aired_episodes, certification,
-                imdb_id, vote_average, vote_count, raw_json, synced_at
+                imdb_id, vote_average, vote_count, synced_at
             ) VALUES (
                 :tmdb_id, :slug, :title, :year, :overview, :status, :network, :runtime,
                 :first_aired, :genres, :poster_url, :backdrop_url, :aired_episodes, :certification,
-                :imdb_id, :vote_average, :vote_count, :raw_json, NOW()
+                :imdb_id, :vote_average, :vote_count, NOW()
             )
             ON DUPLICATE KEY UPDATE
                 slug = VALUES(slug), title = VALUES(title), year = VALUES(year),
@@ -97,7 +97,7 @@ final class ShowRepository
                 backdrop_url = COALESCE(VALUES(backdrop_url), backdrop_url),
                 aired_episodes = VALUES(aired_episodes), certification = VALUES(certification),
                 imdb_id = VALUES(imdb_id), vote_average = VALUES(vote_average), vote_count = VALUES(vote_count),
-                raw_json = VALUES(raw_json), synced_at = NOW()'
+                synced_at = NOW()'
         );
         $stmt->execute($row);
     }

@@ -1075,7 +1075,6 @@ final class SyncService
             'imdb_id' => $show['external_ids']['imdb_id'] ?? null,
             'vote_average' => $show['vote_average'] ?? null,
             'vote_count' => $show['vote_count'] ?? null,
-            'raw_json' => json_encode($show),
         ];
     }
 
@@ -1100,7 +1099,6 @@ final class SyncService
             'vote_average' => $movie['vote_average'] ?? null,
             'vote_count' => $movie['vote_count'] ?? null,
             'tmdb_collection' => json_encode(self::mapTmdbCollection($movie['belongs_to_collection'] ?? null)),
-            'raw_json' => json_encode($movie),
             // watched_at intentionally omitted (defaults to null/preserved) -- upsert()'s
             // COALESCE guard means this never clobbers an already-watched item's watched_at.
             'watched_at' => null,

@@ -504,3 +504,12 @@ WHERE ci.item_type = 'movie' AND m.watched_at IS NOT NULL;
 
 DELETE st FROM streaming_items st JOIN movies m ON m.tmdb_id = st.item_tmdb_id
 WHERE st.item_type = 'movie' AND m.watched_at IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- 016_drop_raw_json.sql
+-- ---------------------------------------------------------------------------
+
+-- The complete TMDB payload of every title was stored here but never read. Run this
+-- after updating the backend: versions up to 0.8.0 still write these columns and fail without them.
+ALTER TABLE shows DROP COLUMN raw_json;
+ALTER TABLE movies DROP COLUMN raw_json;
