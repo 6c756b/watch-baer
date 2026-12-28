@@ -164,6 +164,13 @@ final class MovieRepository
         return array_map(fn ($row) => self::mapCard($row, $language), $stmt->fetchAll());
     }
 
+    /** Movie counterpart of ShowRepository::library(). @return array<int, array<string, mixed>> */
+    public function library(string $language): array
+    {
+        $rows = Database::pdo()->query(self::SELECT)->fetchAll();
+        return array_map(fn ($row) => self::mapLibraryItem($row, $language), $rows);
+    }
+
     public function findOne(int $tmdbId, string $language = 'en'): ?array
     {
         $stmt = Database::pdo()->prepare(self::SELECT . ' WHERE m.tmdb_id = :id');
@@ -200,6 +207,23 @@ final class MovieRepository
             'rating' => $row['rating'] !== null ? (int) $row['rating'] : null,
             'streaming' => $row['streaming_added_at'] !== null,
             'inCollection' => $row['collected_at'] !== null,
+        ];
+    }
+
+    private static function mapLibraryItem(array $row, string $language): array
+    {
+        $listed = $row['watchlist_listed_at'] !== null;
+        return [
+            'type' => 'movie',
+            ...array_diff_key(self::mapCard($row, $language), ['streaming' => 0, 'inCollection' => 0]),
+            'backdropUrl' => $row['backdrop_url'],
+            'voteAverage' => $row['vote_average'] !== null ? (float) $row['vote_average'] : null,
+            'available' => $row['collected_at'] !== null || $row['streaming_added_at'] !== null,
+            'listedAt' => $row['watchlist_listed_at'],
+            'lastWatchedAt' => $row['watched_at'],
+            'state' => $row['watched_at'] !== null ? 'done' : ($listed ? 'watchlist' : null),
+            'episodes' => [],
+            'progress' => null,
         ];
     }
 

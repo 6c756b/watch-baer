@@ -223,6 +223,16 @@ $router->post('/note', function (Request $request) {
     Response::noContent();
 });
 
+// The whole library in one response, for clients that filter and sort locally (Watchbaer).
+$router->get('/library', function () {
+    AppAuth::requireAuth();
+    $language = (new SettingsRepository())->getLanguage();
+    Response::revalidatedJson([
+        ...(new ShowRepository())->library($language),
+        ...(new MovieRepository())->library($language),
+    ]);
+});
+
 $router->get('/shows', function (Request $request) {
     AppAuth::requireAuth();
     $filters = parseLibraryFilters($request);

@@ -6,6 +6,7 @@ namespace WatchBaer\Db\Repositories;
 
 use WatchBaer\Db\Database;
 use WatchBaer\Db\FilterQueryBuilder;
+use WatchBaer\Support\Clock;
 
 final class ShowRepository
 {
@@ -267,6 +268,27 @@ final class ShowRepository
         return array_map(fn ($row) => self::mapCard($row, $language), $stmt->fetchAll());
     }
 
+    /** Every show at once, slim, for clients that filter and sort locally (GET /library). `state`
+     *  is built from the same conditions as the list tabs, so both always agree.
+     *  @return array<int, array<string, mixed>> */
+    public function library(string $language): array
+    {
+        $state = "CASE
+            WHEN " . self::PROGRESS_CONDITIONS['waiting'] . " THEN 'waiting'
+            WHEN " . self::PROGRESS_CONDITIONS['done'] . " THEN 'done'
+            WHEN sp.hidden = 0 AND sp.completed > 0 AND " . self::HAS_OPEN . " THEN 'watching'
+            WHEN wl.listed_at IS NOT NULL THEN 'watchlist'
+        END";
+        $rows = Database::pdo()->query(
+            "SELECT s.tmdb_id, s.title, s.translations, s.year, s.status, s.genres, s.poster_url, s.backdrop_url,
+                s.vote_average, s.season_structure, sp.aired, sp.completed, sp.hidden, sp.last_watched_at,
+                sp.next_episode_season, sp.next_episode_number, sp.next_episode_title, sp.next_episode_first_aired,
+                wl.listed_at, r.rating, " . self::AVAILABLE . " AS available, {$state} AS state
+            FROM shows s" . self::JOIN_LEFT
+        )->fetchAll();
+        return array_map(fn ($row) => self::mapLibraryItem($row, $language), $rows);
+    }
+
     public function findOne(int $tmdbId, string $language = 'en'): ?array
     {
         $stmt = Database::pdo()->prepare(self::SELECT_COLUMNS . self::JOIN_LEFT . ' WHERE s.tmdb_id = :id');
@@ -307,6 +329,55 @@ final class ShowRepository
                 'aired' => (int) $row['aired'],
                 'completed' => (int) $row['completed'],
                 'hidden' => (bool) $row['hidden'],
+            ] : null,
+        ];
+    }
+
+    private static function mapLibraryItem(array $row, string $language): array
+    {
+        $translations = json_decode($row['translations'] ?? '{}', true) ?? [];
+        $structure = json_decode($row['season_structure'] ?? '{}', true) ?? [];
+
+        // show_progress.aired also counts announced episodes, "still open" must not.
+        $today = Clock::today();
+        $out = 0;
+        $episodes = [];
+        foreach ($structure['seasons'] ?? [] as $season) {
+            foreach ($season['episodes'] as $episode) {
+                $firstAired = !empty($episode['firstAired']) ? substr($episode['firstAired'], 0, 10) : null;
+                $out += $firstAired !== null && $firstAired <= $today ? 1 : 0;
+                $episodes[] = [$season['number'], $episode['number'], $firstAired];
+            }
+        }
+
+        return [
+            'type' => 'show',
+            'id' => (int) $row['tmdb_id'],
+            'title' => $translations[$language]['title'] ?? $row['title'],
+            'year' => $row['year'] !== null ? (int) $row['year'] : null,
+            'status' => $row['status'],
+            'genres' => json_decode($row['genres'] ?? '[]', true) ?? [],
+            'posterUrl' => $row['poster_url'],
+            'backdropUrl' => $row['backdrop_url'],
+            'rating' => $row['rating'] !== null ? (int) $row['rating'] : null,
+            'voteAverage' => $row['vote_average'] !== null ? (float) $row['vote_average'] : null,
+            'available' => (bool) $row['available'],
+            'listedAt' => $row['listed_at'],
+            'lastWatchedAt' => $row['last_watched_at'],
+            'state' => $row['state'],
+            // Tuples instead of objects: with thousands of episodes the keys would triple the size.
+            'episodes' => $episodes,
+            'progress' => $row['aired'] !== null ? [
+                'aired' => (int) $row['aired'],
+                'completed' => (int) $row['completed'],
+                'open' => max(0, $out - (int) $row['completed']),
+                'hidden' => (bool) $row['hidden'],
+                'nextEpisode' => $row['next_episode_season'] !== null ? [
+                    'season' => (int) $row['next_episode_season'],
+                    'number' => (int) $row['next_episode_number'],
+                    'title' => $row['next_episode_title'],
+                    'firstAired' => $row['next_episode_first_aired'],
+                ] : null,
             ] : null,
         ];
     }
