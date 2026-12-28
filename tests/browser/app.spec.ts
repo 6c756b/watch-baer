@@ -1,0 +1,190 @@
+import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, login, MOVIE, SHOW, sql, test, tmdb } from "../helpers.ts";
+
+const watched = () => sql("SELECT season_number, episode_number FROM episode_watches ORDER BY 1, 2");
+
+let problems: string[];
+test.beforeEach(async ({ page }) => {
+  problems = [];
+  page.on("pageerror", (error) => problems.push(error.message));
+  // Violations of the content security policy only show up here.
+  page.on("console", (message) => message.text().includes("Content Security Policy") && problems.push(message.text()));
+  await login(page.request);
+  await page.request.post("/api/watchlist", { data: { itemType: "show", id: SHOW.id } });
+  await page.request.post("/api/watch/episode", { data: { showId: SHOW.id, season: 1, number: 1 } });
+});
+test.afterEach(() => expect(problems).toEqual([]));
+
+const tick = (page: Page) => page.locator("main .list .check").first();
+
+test("log in, tick an episode, undo it", async ({ page }) => {
+  await page.request.post("/api/auth/logout");
+  await page.goto("/");
+  await page.getByLabel("Passwort").fill("test");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+
+  const row = page.locator("main .list li").first();
+  await expect(row).toContainText("Test Show");
+  await expect(row).toContainText("S1 E2");
+  await tick(page).click();
+  await expect(row).toContainText("S1 E3");
+  await expect.poll(watched).toEqual(["1\t1", "1\t2"]);
+
+  await page.getByRole("button", { name: "Rückgängig" }).click();
+  await expect(row).toContainText("S1 E2");
+  await expect.poll(watched).toEqual(["1\t1"]);
+});
+
+test("an expired session says that the change was not saved", async ({ page }) => {
+  await page.goto("/");
+  await expect(tick(page)).toBeVisible();
+  // Otherwise a request still on its way notices the missing session before the click does.
+  await page.waitForLoadState("networkidle");
+  await page.context().clearCookies();
+  await tick(page).click();
+  await expect(page.getByRole("alert")).toHaveText("Die Sitzung ist abgelaufen. Deine letzte Änderung wurde nicht gespeichert.");
+
+  await page.getByLabel("Passwort").fill("test");
+  await page.getByRole("button", { name: "Anmelden" }).click();
+  await expect(page.locator("main .list li").first()).toContainText("S1 E2");
+  expect(watched()).toEqual(["1\t1"]);
+});
+
+test("the search says when TMDB is down", async ({ page }) => {
+  await tmdb({ fail: "/search/" });
+  await page.goto("/");
+  await expect(tick(page)).toBeVisible();
+  await page.keyboard.press("/");
+  await page.getByRole("dialog").getByRole("searchbox").fill("something");
+  await expect(page.getByRole("dialog").getByRole("status")).toContainText("TMDB ist gerade nicht erreichbar.");
+});
+
+test("a movie: watched, undo, watched, not watched after all, undo", async ({ page }) => {
+  await page.request.post("/api/collection", { data: { id: MOVIE.id } });
+  const stored = () => sql("SELECT watched_at IS NOT NULL, (SELECT COUNT(*) FROM collection_items), (SELECT COUNT(*) FROM watchlist_items) FROM movies")[0];
+  const undo = page.getByRole("button", { name: "Rückgängig" });
+  await page.goto(`/library?open=movie-${MOVIE.id}`);
+
+  await page.getByRole("button", { name: "Als gesehen markieren" }).click();
+  await expect.poll(stored).toBe("1\t0\t0");
+  await undo.click();
+  await expect.poll(stored).toBe("0\t1\t1");
+
+  await page.getByRole("button", { name: "Als gesehen markieren" }).click();
+  await expect.poll(stored).toBe("1\t0\t0");
+  sql("UPDATE movies SET watched_at = '2021-05-05 10:00:00'");
+  await page.reload();
+  await expect(page.getByText(/zuletzt vor \d+ Jahren/)).toBeVisible();
+  await page.getByRole("button", { name: "Doch nicht gesehen" }).click();
+  await expect.poll(stored).toBe("0\t0\t1");
+  await undo.click();
+  await expect.poll(() => sql("SELECT watched_at FROM movies")).toEqual(["2021-05-05 10:00:00"]);
+  await expect.poll(stored).toBe("1\t0\t0");
+});
+
+for (const [name, width, height, columns] of [
+  ["iPad Air, portrait", 820, 1180, 3],
+  ["iPad Air, landscape", 1180, 820, 3],
+  ["phone", 390, 844, 1],
+  ["small phone", 360, 640, 1],
+  ["phone, landscape", 844, 390, 1],
+] as const) {
+  test(`${name} shows ${columns} column(s)`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    for (const path of ["/", "/library", "/settings"]) {
+      await page.goto(path);
+      await expect(page.locator("main h1")).toBeVisible();
+      await expect(page.locator(".detail")).toHaveCount(columns === 3 && path !== "/settings" ? 1 : 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), path).toBeLessThanOrEqual(0);
+      const cut = page.locator(".choices, .nav").filter({ visible: true });
+      expect(await cut.evaluateAll((rows) => rows.filter((row) => row.scrollWidth > row.clientWidth).length), path).toBe(0);
+    }
+  });
+}
+
+test("closing the details returns to the row they were opened from", async ({ page }) => {
+  await page.request.post("/api/watchlist", { data: { itemType: "movie", id: MOVIE.id } });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/library");
+  const titles = page.locator("main .list .open");
+  await expect(titles).toHaveCount(2);
+  await titles.first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Schließen" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(titles.first()).toBeFocused();
+
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Nächster Titel" }).click();
+  await page.getByRole("button", { name: "Schließen" }).click();
+  await expect(titles.last()).toBeFocused();
+});
+
+test("every view has a title of its own", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("Weiterschauen | [watch]Bär");
+  await page.locator("main .list .open").first().click();
+  await expect(page).toHaveTitle("Test Show | Weiterschauen | [watch]Bär");
+  await page.goto("/settings");
+  await expect(page).toHaveTitle("Einstellungen | [watch]Bär");
+});
+
+test("a message stays as long as the pointer is on it", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await tick(page).click();
+  const undo = page.getByRole("button", { name: "Rückgängig" });
+  await undo.hover();
+  await page.clock.runFor(20_000);
+  await expect(undo).toBeVisible();
+  await page.mouse.move(0, 0);
+  await page.clock.runFor(8_000);
+  await expect(undo).toHaveCount(0);
+});
+
+test("a season is ticked without folding it, and unfolds by its heading", async ({ page }) => {
+  await page.goto(`/library?open=show-${SHOW.id}`);
+  const season = page.locator(".season").first();
+  await expect(season.locator("details")).toHaveAttribute("open", "");
+  await season.locator("summary").click();
+  await expect(season.locator("details")).not.toHaveAttribute("open");
+  await season.getByRole("button", { name: "Staffel 1 komplett gesehen" }).click();
+  await expect(season.getByRole("button", { name: "Staffel 1 komplett gesehen" })).toHaveAttribute("aria-pressed", "true");
+  await expect(season.locator("details")).not.toHaveAttribute("open");
+});
+
+test("a failed setting says so next to it", async ({ page }) => {
+  await page.goto("/settings");
+  const appearance = page.locator("section", { has: page.getByRole("heading", { name: "Darstellung" }) });
+  await expect(appearance).toBeVisible();
+  await page.route("**/api/settings", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await appearance.getByRole("button", { name: "Dunkel" }).click();
+  await expect(appearance.getByRole("status")).toHaveText("Der Server ist nicht erreichbar.");
+});
+
+test("no findings by axe", async ({ page }) => {
+  for (const path of ["/", `/library?open=show-${SHOW.id}`, "/discover", "/settings", "login"]) {
+    if (path === "login") await page.context().clearCookies();
+    await page.goto(path === "login" ? "/" : path);
+    await expect(page.locator("h1")).toBeVisible();
+    if (path === "login") await expect(page.getByLabel("Passwort")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map(({ id, nodes }) => `${id}: ${nodes[0].html}`), path).toEqual([]);
+  }
+});
+
+test("sorting by rating: the own ones first, the rest by TMDB's", async ({ page }) => {
+  const names = ["A none", "B low", "C high", "D own 6", "E own 9", "F own 6, better on TMDB"];
+  await tmdb({ movies: Object.fromEntries(names.map((name, index) => [index + 11, { id: index + 11, name }])) });
+  for (const index of names.keys()) await page.request.post("/api/watchlist", { data: { itemType: "movie", id: index + 11 } });
+  sql("UPDATE movies SET vote_average = ELT(tmdb_id - 10, 0, 5.1, 8.2, 7.0, 6.0, 7.5)");
+  sql("INSERT INTO ratings (item_type, tmdb_id, rating, rated_at) VALUES ('movie', 14, 6, NOW()), ('movie', 15, 9, NOW()), ('movie', 16, 6, NOW())");
+  const titles = page.locator("main .list .open");
+
+  await page.goto("/library?type=movie&sort=rating");
+  await expect(titles).toHaveText(["E own 9", "F own 6, better on TMDB", "D own 6", "C high", "B low", "A none"]);
+  await page.goto("/library?type=movie&sort=rating&dir=asc");
+  await expect(titles).toHaveText(["D own 6", "F own 6, better on TMDB", "E own 9", "B low", "C high", "A none"]);
+});

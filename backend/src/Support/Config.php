@@ -15,7 +15,8 @@ final class Config
     public static function load(): array
     {
         if (self::$config === null) {
-            $file = __DIR__ . '/../../config/config.php';
+            // The variable is for the automated tests, which must never see the real configuration.
+            $file = getenv('WATCHBAER_CONFIG') ?: __DIR__ . '/../../config/config.php';
             if (!is_file($file)) {
                 throw new RuntimeException(
                     'config/config.php is missing. Copy config/config.example.php to config/config.php '
