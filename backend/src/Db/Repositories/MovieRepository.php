@@ -100,11 +100,12 @@ final class MovieRepository
         return (bool) $stmt->fetchColumn();
     }
 
-    public function markWatched(int $tmdbId, string $watchedAtIso): void
+    /** @param ?string $watchedAt null = not watched */
+    public function setWatchedAt(int $tmdbId, ?string $watchedAt): void
     {
         Database::pdo()->prepare(
             'UPDATE movies SET watched_at = :watched_at WHERE tmdb_id = :id'
-        )->execute(['watched_at' => $watchedAtIso, 'id' => $tmdbId]);
+        )->execute(['watched_at' => $watchedAt, 'id' => $tmdbId]);
     }
 
     /** Merges one language into the translations JSON column, without overwriting other languages. */

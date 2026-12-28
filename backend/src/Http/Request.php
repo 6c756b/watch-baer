@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WatchBaer\Http;
 
+use DateTimeImmutable;
 use WatchBaer\Support\ApiException;
 
 final class Request
@@ -60,6 +61,19 @@ final class Request
     {
         $value = $this->json()[$field] ?? '';
         return is_string($value) ? $value : throw new ApiException(400, 'missing_fields');
+    }
+
+    /** A UTC timestamp (Y-m-d H:i:s) from the body that isn't in the future, null if it's missing. */
+    public function pastTimestamp(string $field): ?string
+    {
+        $value = $this->string($field);
+        if ($value === '') {
+            return null;
+        }
+        $time = DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value);
+        // Comparing the text again also refuses dates PHP would correct, like February 31st.
+        $isValid = $time && $time->format('Y-m-d H:i:s') === $value && $time->getTimestamp() <= time();
+        return $isValid && $time->format('Y') >= '1900' ? $value : throw new ApiException(400, 'missing_fields');
     }
 
     /** @return 'show'|'movie' */

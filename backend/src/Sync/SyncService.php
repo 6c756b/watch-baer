@@ -673,15 +673,28 @@ final class SyncService
     }
 
     /** Marks a movie as watched, syncing its metadata first if it isn't local yet (e.g. a
-     *  fresh search result). */
-    public function markMovieWatched(int $tmdbId): void
+     *  fresh search result). $watchedAt defaults to now. */
+    public function markMovieWatched(int $tmdbId, ?string $watchedAt = null): void
     {
         $this->ensureLocal('movie', $tmdbId);
-        Database::transaction(function () use ($tmdbId) {
-            $this->movies->markWatched($tmdbId, date('Y-m-d H:i:s'));
+        Database::transaction(function () use ($tmdbId, $watchedAt) {
+            $this->movies->setWatchedAt($tmdbId, $watchedAt ?? date('Y-m-d H:i:s'));
             // Watched movies leave the watchlist, same as started shows (see recomputeProgress()).
             $this->watchlist->deleteOne('movie', $tmdbId);
             $this->pruneMovieAvailability($tmdbId);
+        });
+    }
+
+    /** Marks a movie as not watched. It goes back to the watchlist, same as a show without
+     *  watched episodes. */
+    public function unmarkMovieWatched(int $tmdbId): void
+    {
+        if (!$this->movies->isWatched($tmdbId)) {
+            return;
+        }
+        Database::transaction(function () use ($tmdbId) {
+            $this->movies->setWatchedAt($tmdbId, null);
+            $this->watchlist->addIfMissing('movie', $tmdbId, date('Y-m-d H:i:s'));
         });
     }
 

@@ -466,7 +466,14 @@ $router->post('/watch/movie', function (Request $request) {
     AppAuth::requireAuth();
     $movieId = $request->int('movieId');
 
-    (new SyncService())->markMovieWatched($movieId);
+    // Optional: undoing "not watched" brings the original date back.
+    (new SyncService())->markMovieWatched($movieId, $request->pastTimestamp('watchedAt'));
+    Response::noContent();
+});
+
+$router->post('/unwatch/movie', function (Request $request) {
+    AppAuth::requireAuth();
+    (new SyncService())->unmarkMovieWatched($request->int('movieId'));
     Response::noContent();
 });
 
