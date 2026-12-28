@@ -185,6 +185,24 @@ final class TmdbClient
     }
 
     /**
+     * What TMDB recommends to somebody who likes these titles, fetched at the same time. In the
+     * order of the ids, so those of the best rated title come first.
+     *
+     * @param int[] $tmdbIds
+     * @param 'tv'|'movie' $mediaType
+     * @throws TmdbUnavailableException
+     */
+    public function getManyRecommendations(array $tmdbIds, string $mediaType, string $locale): array
+    {
+        $paths = [];
+        foreach ($tmdbIds as $id) {
+            $paths[$id] = "/{$mediaType}/{$id}/recommendations";
+        }
+        $answers = $this->getAll($paths, $locale);
+        return array_merge(...array_map(fn (int $id) => $answers[$id]['results'] ?? [], array_values($tmdbIds)));
+    }
+
+    /**
      * Fetches several paths at the same time, all or nothing.
      *
      * @param array<int, string> $paths
@@ -295,18 +313,6 @@ final class TmdbClient
     public function getSimilarMovies(int $tmdbId, string $locale = 'en-US'): array
     {
         $data = $this->singleRequest("/movie/{$tmdbId}/similar", ['language' => $locale]);
-        return $data['results'] ?? [];
-    }
-
-    public function getShowRecommendations(int $tmdbId, string $locale = 'en-US'): array
-    {
-        $data = $this->singleRequest("/tv/{$tmdbId}/recommendations", ['language' => $locale]);
-        return $data['results'] ?? [];
-    }
-
-    public function getMovieRecommendations(int $tmdbId, string $locale = 'en-US'): array
-    {
-        $data = $this->singleRequest("/movie/{$tmdbId}/recommendations", ['language' => $locale]);
         return $data['results'] ?? [];
     }
 

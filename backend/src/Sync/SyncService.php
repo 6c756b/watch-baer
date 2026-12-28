@@ -721,10 +721,7 @@ final class SyncService
         if ($seedIds === []) {
             return $this->mapDiscoverList($this->tmdb->getTrendingShows(Languages::locale($this->language)), 'show');
         }
-        $merged = self::dedupeById(array_merge(...array_map(
-            fn ($id) => $this->tmdb->getShowRecommendations($id, Languages::locale($this->language)),
-            $seedIds
-        )));
+        $merged = self::dedupeById($this->tmdb->getManyRecommendations($seedIds, 'tv', Languages::locale($this->language)));
         return $this->mapDiscoverList(array_slice($merged, 0, 30), 'show');
     }
 
@@ -734,10 +731,7 @@ final class SyncService
         if ($seedIds === []) {
             return $this->mapDiscoverList($this->tmdb->getPopularMovies(Languages::locale($this->language)), 'movie');
         }
-        $merged = self::dedupeById(array_merge(...array_map(
-            fn ($id) => $this->tmdb->getMovieRecommendations($id, Languages::locale($this->language)),
-            $seedIds
-        )));
+        $merged = self::dedupeById($this->tmdb->getManyRecommendations($seedIds, 'movie', Languages::locale($this->language)));
         return $this->mapDiscoverList(array_slice($merged, 0, 30), 'movie');
     }
 
