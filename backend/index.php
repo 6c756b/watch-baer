@@ -58,23 +58,6 @@ function parseLibraryFilters(Request $request): array
     return $filters;
 }
 
-// A single-user, password-protected app opened as a homescreen webapp -- a session-only
-// cookie (no lifetime) gets discarded whenever iOS/Android fully closes the standalone app
-// instead of just backgrounding it, forcing a fresh login far more often than in a normal
-// browser tab. 30 days matches typical "remember me" duration; gc_maxlifetime (PHP's default
-// is 1440s = 24 minutes) must be raised to match, or the server-side session file expires
-// long before the cookie does.
-$sessionLifetimeSeconds = 60 * 60 * 24 * 30;
-ini_set('session.gc_maxlifetime', (string) $sessionLifetimeSeconds);
-session_set_cookie_params([
-    'lifetime' => $sessionLifetimeSeconds,
-    'path' => '/',
-    'httponly' => true,
-    'samesite' => 'Lax',
-    'secure' => !empty($_SERVER['HTTPS']),
-]);
-session_start();
-
 $router = new Router();
 
 $router->get('/ping', function () {
@@ -545,7 +528,13 @@ $router->post('/settings', function (Request $request) {
     ]);
 });
 
+header_remove('X-Powered-By');
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: same-origin');
+header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'");
+
 try {
+    AppAuth::startSession();
     $router->dispatch(new Request());
 } catch (ApiException $e) {
     Response::error($e->status, $e->errorCode, $e->status >= 500 ? $e->getMessage() : null);
