@@ -1,10 +1,13 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Cron;
 
 use DateTime;
 use DateTimeZone;
 use WatchBaer\Db\Repositories\SyncStateRepository;
+use WatchBaer\Support\Clock;
 use WatchBaer\Sync\SyncService;
 
 /**
@@ -25,12 +28,10 @@ final class NightlySyncJob
 
     public function __construct()
     {
-        $configFile = __DIR__ . '/../../config/config.php';
-        $config = is_file($configFile) ? require $configFile : [];
         // Deliberately a SEPARATE, explicit timezone only for the "is it night right now?"
         // question -- the global PHP timezone stays UTC (see bootstrap.php), so isStale()
         // keeps comparing correctly against the (also UTC-normalized) DB timestamps.
-        $this->timezone = new DateTimeZone($config['cron']['timezone'] ?? 'UTC');
+        $this->timezone = Clock::timezone();
     }
 
     /** $currentHour only for testing -- during actual cron runs, always the real local hour. */

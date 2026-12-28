@@ -1,14 +1,18 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Http;
 
 final class Response
 {
     public static function json(mixed $data, int $status = 200): never
     {
+        // Fails before anything is sent, otherwise a broken text would end as an empty 200.
+        $body = json_encode($data, JSON_THROW_ON_ERROR);
         http_response_code($status);
         header('Content-Type: application/json');
-        echo json_encode($data);
+        echo $body;
         exit;
     }
 

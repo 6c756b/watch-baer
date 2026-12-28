@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Tmdb;
 
 use WatchBaer\Support\Config;
@@ -33,10 +35,14 @@ final class TmdbClient
     ];
 
     private string $apiKey;
+    private string $apiBase;
 
     public function __construct()
     {
-        $this->apiKey = Config::load()['tmdb']['api_key'] ?? '';
+        $config = Config::load()['tmdb'] ?? [];
+        $this->apiKey = $config['api_key'] ?? '';
+        // Only the automated tests point this somewhere else.
+        $this->apiBase = $config['api_base'] ?? self::API_BASE;
     }
 
     public function isConfigured(): bool
@@ -64,7 +70,7 @@ final class TmdbClient
         foreach (array_chunk(array_unique($tmdbIds), $concurrency) as $batch) {
             $urls = [];
             foreach ($batch as $id) {
-                $urls[$id] = self::API_BASE . "/{$mediaType}/{$id}?" . $this->query(['language' => $locale]);
+                $urls[$id] = $this->apiBase . "/{$mediaType}/{$id}?" . $this->query(['language' => $locale]);
             }
             $this->runBatch($urls, $results, fn (array $data) => [
                 'poster_url' => self::imageUrl($data['poster_path'] ?? null, 'w500'),
@@ -84,7 +90,7 @@ final class TmdbClient
      *
      * @param int[] $tmdbIds
      * @param 'tv'|'movie' $mediaType
-     * @param int[]|null $notFound filled with the ids TMDB answered 404 for (deleted/merged
+     * @param array<int, int|string>|null $notFound filled with the ids TMDB answered 404 for (deleted/merged
      *                   entries), as opposed to ids that are only missing due to a transient error
      * @return array<int, array> raw TMDB payloads, keyed by id
      */
@@ -99,7 +105,7 @@ final class TmdbClient
         foreach (array_chunk(array_unique($tmdbIds), $concurrency) as $batch) {
             $urls = [];
             foreach ($batch as $id) {
-                $urls[$id] = self::API_BASE . "/{$mediaType}/{$id}?"
+                $urls[$id] = $this->apiBase . "/{$mediaType}/{$id}?"
                     . $this->query(['language' => $locale, 'append_to_response' => $appendToResponse]);
             }
             $this->runBatch($urls, $results, function (array $data) use ($mediaType) {
@@ -162,22 +168,45 @@ final class TmdbClient
      * Fetches full season/episode structure (numbers, titles, air dates) for multiple
      * seasons of a show in one batched pass.
      *
+     * All or nothing: a partial answer must never be mistaken for the complete show.
+     *
      * @param int[] $seasonNumbers
-     * @return array<int, array> [season number => TMDB season payload]
+     * @return array<int, array> [season number => TMDB season payload], without seasons TMDB
+     *                           answers 404 for
+     * @throws TmdbUnavailableException
      */
     public function getManySeasons(int $tmdbId, array $seasonNumbers, string $locale, int $concurrency = 8): array
     {
-        if (!$this->isConfigured() || $seasonNumbers === []) {
+        $paths = [];
+        foreach ($seasonNumbers as $season) {
+            $paths[$season] = "/tv/{$tmdbId}/season/{$season}";
+        }
+        return $this->getAll($paths, $locale, $concurrency);
+    }
+
+    /**
+     * Fetches several paths at the same time, all or nothing.
+     *
+     * @param array<int, string> $paths
+     * @return array<int, array> under the keys of $paths, without those TMDB answers 404 for
+     * @throws TmdbUnavailableException
+     */
+    private function getAll(array $paths, string $locale, int $concurrency = 8): array
+    {
+        if ($paths === []) {
             return [];
         }
+        $this->requireConfigured();
 
         $results = [];
-        foreach (array_chunk(array_unique($seasonNumbers), $concurrency) as $batch) {
-            $urls = [];
-            foreach ($batch as $season) {
-                $urls[$season] = self::API_BASE . "/tv/{$tmdbId}/season/{$season}?" . $this->query(['language' => $locale]);
-            }
-            $this->runBatch($urls, $results, fn (array $data) => $data);
+        $notFound = [];
+        foreach (array_chunk($paths, $concurrency, true) as $batch) {
+            $urls = array_map(fn (string $path) => $this->apiBase . $path . '?' . $this->query(['language' => $locale]), $batch);
+            $this->runBatch($urls, $results, fn (array $data) => $data, notFound: $notFound);
+        }
+        $missing = array_diff_key($paths, $results, array_flip($notFound));
+        if ($missing !== []) {
+            throw new TmdbUnavailableException('no answer for ' . implode(', ', $missing));
         }
         return $results;
     }
@@ -364,13 +393,20 @@ final class TmdbClient
         return http_build_query(['api_key' => $this->apiKey] + $params);
     }
 
-    private function singleRequest(string $path, array $query = []): ?array
+    private function requireConfigured(): void
     {
         if (!$this->isConfigured()) {
-            return null;
+            throw new TmdbUnavailableException('api_key is missing in config.php');
         }
+    }
 
-        $ch = curl_init(self::API_BASE . $path . '?' . $this->query($query));
+    /** @return array|null null if TMDB doesn't know the id
+     *  @throws TmdbUnavailableException */
+    private function singleRequest(string $path, array $query = []): ?array
+    {
+        $this->requireConfigured();
+
+        $ch = curl_init($this->apiBase . $path . '?' . $this->query($query));
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_USERAGENT => 'WatchBaer/1.0',
@@ -380,10 +416,15 @@ final class TmdbClient
         $response = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
-        if ($response === false || $status < 200 || $status >= 300) {
+        if ($status === 404) {
             return null;
         }
-        return json_decode($response, true) ?? null;
+        $data = is_string($response) && $status >= 200 && $status < 300 ? json_decode($response, true) : null;
+        if (!is_array($data)) {
+            // Only the path: the full url contains the api key.
+            throw new TmdbUnavailableException($path . ': ' . (curl_error($ch) ?: "HTTP {$status}"));
+        }
+        return $data;
     }
 
     /**
@@ -427,8 +468,10 @@ final class TmdbClient
         foreach ($handles as $key => $ch) {
             $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
             if ($status >= 200 && $status < 300) {
-                $data = json_decode(curl_multi_getcontent($ch), true) ?? [];
-                $results[$key] = $mapper($data);
+                $data = json_decode((string) curl_multi_getcontent($ch), true);
+                if (is_array($data)) {
+                    $results[$key] = $mapper($data);
+                }
             } elseif ($attempt === 1 && ($status === 429 || $status >= 500)) {
                 $retryUrls[$key] = $urlsByKey[$key];
             } elseif ($status === 404 && $notFound !== null) {

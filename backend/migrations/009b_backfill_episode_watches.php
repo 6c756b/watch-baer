@@ -58,7 +58,7 @@ foreach ($rows as $row) {
             $numbers = array_filter($numbers, fn ($n) => $n <= $lastNumber);
         }
         if ($numbers !== []) {
-            $episodeWatches->markMany($showTmdbId, $season['number'], array_values($numbers), $watchedAt);
+            $episodeWatches->markMany($showTmdbId, [$season['number'] => array_values($numbers)], $watchedAt);
         }
     }
 

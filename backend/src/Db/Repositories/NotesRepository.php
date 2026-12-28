@@ -1,11 +1,16 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Db\Repositories;
 
 use WatchBaer\Db\Database;
 
 final class NotesRepository
 {
+    /** What fits into the column (TEXT). */
+    public const MAX_BYTES = 65535;
+
     /** @param 'show'|'movie' $itemType */
     public function upsert(string $itemType, int $tmdbId, string $note): void
     {

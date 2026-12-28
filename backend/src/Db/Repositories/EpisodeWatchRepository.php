@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Db\Repositories;
 
 use WatchBaer\Db\Database;
@@ -10,28 +12,25 @@ use WatchBaer\Db\Database;
  *  table is now the source of truth those aggregates are recomputed from. */
 final class EpisodeWatchRepository
 {
-    /** @param int[] $episodeNumbers */
-    public function markMany(int $showTmdbId, int $season, array $episodeNumbers, string $watchedAt): void
+    /** Episodes that are already marked keep their date.
+     *  @param array<int, int[]> $episodesBySeason [season => episode numbers] */
+    public function markMany(int $showTmdbId, array $episodesBySeason, string $watchedAt): void
     {
-        if ($episodeNumbers === []) {
-            return;
-        }
-        $pdo = Database::pdo();
-        $pdo->beginTransaction();
-        $stmt = $pdo->prepare(
+        $stmt = Database::pdo()->prepare(
             'INSERT INTO episode_watches (show_tmdb_id, season_number, episode_number, watched_at)
              VALUES (:show_tmdb_id, :season_number, :episode_number, :watched_at)
-             ON DUPLICATE KEY UPDATE watched_at = VALUES(watched_at)'
+             ON DUPLICATE KEY UPDATE watched_at = watched_at'
         );
-        foreach ($episodeNumbers as $number) {
-            $stmt->execute([
-                'show_tmdb_id' => $showTmdbId,
-                'season_number' => $season,
-                'episode_number' => $number,
-                'watched_at' => $watchedAt,
-            ]);
+        foreach ($episodesBySeason as $season => $numbers) {
+            foreach ($numbers as $number) {
+                $stmt->execute([
+                    'show_tmdb_id' => $showTmdbId,
+                    'season_number' => $season,
+                    'episode_number' => $number,
+                    'watched_at' => $watchedAt,
+                ]);
+            }
         }
-        $pdo->commit();
     }
 
     public function unmark(int $showTmdbId, int $season, int $episodeNumber): void
@@ -39,16 +38,6 @@ final class EpisodeWatchRepository
         Database::pdo()->prepare(
             'DELETE FROM episode_watches WHERE show_tmdb_id = :show_tmdb_id AND season_number = :season_number AND episode_number = :episode_number'
         )->execute(['show_tmdb_id' => $showTmdbId, 'season_number' => $season, 'episode_number' => $episodeNumber]);
-    }
-
-    /** @return int[] watched episode numbers in one season */
-    public function watchedNumbersInSeason(int $showTmdbId, int $season): array
-    {
-        $stmt = Database::pdo()->prepare(
-            'SELECT episode_number FROM episode_watches WHERE show_tmdb_id = :show_tmdb_id AND season_number = :season_number'
-        );
-        $stmt->execute(['show_tmdb_id' => $showTmdbId, 'season_number' => $season]);
-        return array_map('intval', $stmt->fetchAll(\PDO::FETCH_COLUMN));
     }
 
     /** @return array<int, array<int, string>> [season => [episode number => watched_at]] */

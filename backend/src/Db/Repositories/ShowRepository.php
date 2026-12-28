@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Db\Repositories;
 
 use WatchBaer\Db\Database;
@@ -24,7 +26,7 @@ final class ShowRepository
     // Started shows without open episodes (those are Continue Watching, see
     // ContinueWatchingBuilder): waiting for more, or done. Self-canceled (hidden) shows are in
     // neither, they only show up unfiltered.
-    private const HAS_OPEN = '(sp.completed < sp.aired AND sp.next_episode_first_aired IS NOT NULL AND sp.next_episode_first_aired <= NOW())';
+    private const HAS_OPEN = '(sp.completed < sp.aired AND sp.next_episode_first_aired IS NOT NULL AND sp.next_episode_first_aired <= CAST(@today AS DATE))';
     private const PROGRESS_CONDITIONS = [
         // Caught up, but the show is still running: waiting for new episodes/seasons.
         'waiting' => "sp.hidden = 0 AND sp.completed > 0 AND NOT " . self::HAS_OPEN . " AND s.status NOT IN ('ended', 'canceled')",
@@ -170,7 +172,7 @@ final class ShowRepository
         )->execute(['fragment' => $fragment, 'id' => $tmdbId]);
     }
 
-    /** @return array{airedEpisodes: ?int, seasons: array<int, array{number:int, year:?int, episodeNumbers:int[]}>}|null */
+    /** @return array{airedEpisodes: ?int, seasons: array<int, array{number:int, year:?int, episodes: array<int, array{number:int, firstAired:?string}>}>}|null */
     public function getSeasonStructure(int $tmdbId): ?array
     {
         $stmt = Database::pdo()->prepare('SELECT season_structure FROM shows WHERE tmdb_id = :id');
@@ -273,8 +275,8 @@ final class ShowRepository
         return $row ? self::mapRow($row, $language) : null;
     }
 
-    /** @return string[] */
-    /** @param string $view 'watchlist', anything else = all shows */
+    /** @param string $view 'watchlist', anything else = all shows
+     *  @return string[] */
     public function distinctGenres(string $view): array
     {
         $sql = $view === 'watchlist'

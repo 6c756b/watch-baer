@@ -16,6 +16,7 @@ use WatchBaer\Http\Router;
 use WatchBaer\Http\Response;
 use WatchBaer\Sync\SyncService;
 use WatchBaer\Sync\ContinueWatchingBuilder;
+use WatchBaer\Support\ApiException;
 use WatchBaer\Support\Languages;
 use WatchBaer\Support\Version;
 
@@ -81,8 +82,7 @@ $router->get('/ping', function () {
 });
 
 $router->post('/auth/login', function (Request $request) {
-    $password = $request->json()['password'] ?? '';
-    $result = AppAuth::login($password);
+    $result = AppAuth::login($request->string('password'));
     if ($result === AppAuth::LOGIN_RATE_LIMITED) {
         Response::error(429, 'rate_limited');
     }
@@ -127,13 +127,9 @@ $router->get('/continue-watching', function (Request $request) {
 
 $router->post('/watch/episode', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $showId = (int) ($body['showId'] ?? 0);
-    $season = (int) ($body['season'] ?? -1);
-    $number = (int) ($body['number'] ?? -1);
-    if ($showId <= 0 || $season < 0 || $number < 0) {
-        Response::error(400, 'missing_fields');
-    }
+    $showId = $request->int('showId');
+    $season = $request->int('season', 0);
+    $number = $request->int('number', 0);
 
     (new SyncService())->markEpisodeWatched($showId, $season, $number);
     Response::json(['item' => (new ContinueWatchingBuilder())->buildOne($showId)]);
@@ -141,13 +137,9 @@ $router->post('/watch/episode', function (Request $request) {
 
 $router->post('/unwatch/episode', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $showId = (int) ($body['showId'] ?? 0);
-    $season = (int) ($body['season'] ?? -1);
-    $number = (int) ($body['number'] ?? -1);
-    if ($showId <= 0 || $season < 0 || $number < 0) {
-        Response::error(400, 'missing_fields');
-    }
+    $showId = $request->int('showId');
+    $season = $request->int('season', 0);
+    $number = $request->int('number', 0);
 
     (new SyncService())->unmarkEpisodeWatched($showId, $season, $number);
     Response::json(['item' => (new ContinueWatchingBuilder())->buildOne($showId)]);
@@ -155,12 +147,8 @@ $router->post('/unwatch/episode', function (Request $request) {
 
 $router->post('/watch/season', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $showId = (int) ($body['showId'] ?? 0);
-    $season = (int) ($body['season'] ?? -1);
-    if ($showId <= 0 || $season < 0) {
-        Response::error(400, 'missing_fields');
-    }
+    $showId = $request->int('showId');
+    $season = $request->int('season', 0);
 
     (new SyncService())->markSeasonWatched($showId, $season);
     Response::json(['item' => (new ContinueWatchingBuilder())->buildOne($showId)]);
@@ -168,15 +156,14 @@ $router->post('/watch/season', function (Request $request) {
 
 $router->post('/watch/episodes', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $showId = (int) ($body['showId'] ?? 0);
-    $episodes = $body['episodes'] ?? [];
-    if ($showId <= 0 || !is_array($episodes) || $episodes === []) {
+    $showId = $request->int('showId');
+    $episodes = $request->json()['episodes'] ?? null;
+    if (!is_array($episodes) || $episodes === [] || array_filter($episodes, 'is_array') !== $episodes) {
         Response::error(400, 'missing_fields');
     }
 
     (new SyncService())->markEpisodesWatched($showId, array_map(
-        fn ($e) => ['season' => (int) $e['season'], 'number' => (int) $e['number']],
+        fn ($e) => ['season' => Request::toInt($e['season'] ?? null, 0), 'number' => Request::toInt($e['number'] ?? null, 0)],
         $episodes
     ));
     Response::json(['item' => (new ContinueWatchingBuilder())->buildOne($showId)]);
@@ -211,11 +198,10 @@ $router->get('/shows/:id/progress', function (Request $request, array $params) {
 
 $router->post('/rate', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $itemType = $body['itemType'] ?? '';
-    $id = (int) ($body['id'] ?? 0);
-    $rating = (int) ($body['rating'] ?? 0);
-    if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0 || $rating < 1 || $rating > 10) {
+    $itemType = $request->itemType();
+    $id = $request->int('id');
+    $rating = $request->int('rating');
+    if ($rating > 10) {
         Response::error(400, 'missing_fields');
     }
 
@@ -239,12 +225,11 @@ $router->delete('/rate/:itemType/:id', function (Request $request, array $params
 // string, so "no note" and "cleared note" are the same state.
 $router->post('/note', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $itemType = $body['itemType'] ?? '';
-    $id = (int) ($body['id'] ?? 0);
-    $note = trim((string) ($body['note'] ?? ''));
-    if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0) {
-        Response::error(400, 'invalid_item_type');
+    $itemType = $request->itemType();
+    $id = $request->int('id');
+    $note = trim($request->string('note'));
+    if (strlen($note) > NotesRepository::MAX_BYTES) {
+        Response::error(400, 'note_too_long');
     }
 
     if ($note === '') {
@@ -333,12 +318,8 @@ $router->delete('/watchlist/:itemType/:id', function (Request $request, array $p
 
 $router->post('/watchlist', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $itemType = $body['itemType'] ?? '';
-    $id = (int) ($body['id'] ?? 0);
-    if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0) {
-        Response::error(400, 'invalid_item_type');
-    }
+    $itemType = $request->itemType();
+    $id = $request->int('id');
     // The watchlist is "not started yet", recomputeProgress() would take a started show off again.
     if ($itemType === 'show' && (new ProgressRepository())->getCompleted($id) > 0) {
         Response::error(409, 'show_already_started');
@@ -350,12 +331,8 @@ $router->post('/watchlist', function (Request $request) {
 
 $router->post('/streaming', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $itemType = $body['itemType'] ?? '';
-    $id = (int) ($body['id'] ?? 0);
-    if (!in_array($itemType, ['show', 'movie'], true) || $id <= 0) {
-        Response::error(400, 'invalid_item_type');
-    }
+    $itemType = $request->itemType();
+    $id = $request->int('id');
 
     (new SyncService())->setStreaming($itemType, $id);
     Response::noContent();
@@ -375,10 +352,7 @@ $router->delete('/streaming/:itemType/:id', function (Request $request, array $p
 
 $router->post('/collection', function (Request $request) {
     AppAuth::requireAuth();
-    $id = (int) ($request->json()['id'] ?? 0);
-    if ($id <= 0) {
-        Response::error(400, 'missing_fields');
-    }
+    $id = $request->int('id');
 
     (new SyncService())->addToCollection($id);
     Response::noContent();
@@ -397,12 +371,8 @@ $router->delete('/collection/:id', function (Request $request, array $params) {
 
 $router->post('/collection/season', function (Request $request) {
     AppAuth::requireAuth();
-    $body = $request->json();
-    $showId = (int) ($body['showId'] ?? 0);
-    $season = (int) ($body['season'] ?? -1);
-    if ($showId <= 0 || $season < 0) {
-        Response::error(400, 'missing_fields');
-    }
+    $showId = $request->int('showId');
+    $season = $request->int('season', 0);
 
     (new SyncService())->collectSeason($showId, $season);
     Response::noContent();
@@ -511,10 +481,7 @@ $router->get('/people/:id/credits', function (Request $request, array $params) {
 
 $router->post('/watch/movie', function (Request $request) {
     AppAuth::requireAuth();
-    $movieId = (int) ($request->json()['movieId'] ?? 0);
-    if ($movieId <= 0) {
-        Response::error(400, 'missing_fields');
-    }
+    $movieId = $request->int('movieId');
 
     (new SyncService())->markMovieWatched($movieId);
     Response::noContent();
@@ -542,7 +509,7 @@ $router->post('/settings', function (Request $request) {
     $settings = new SettingsRepository();
 
     if (array_key_exists('language', $body)) {
-        if (!Languages::isSupported($body['language'])) {
+        if (!is_string($body['language']) || !Languages::isSupported($body['language'])) {
             Response::error(400, 'unsupported_language');
         }
         $settings->setLanguage($body['language']);
@@ -580,6 +547,8 @@ $router->post('/settings', function (Request $request) {
 
 try {
     $router->dispatch(new Request());
+} catch (ApiException $e) {
+    Response::error($e->status, $e->errorCode, $e->status >= 500 ? $e->getMessage() : null);
 } catch (\Throwable $e) {
     Response::error(500, 'server_error', $e->getMessage());
 }

@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Db\Repositories;
 
 use WatchBaer\Db\Database;
@@ -170,8 +172,8 @@ final class MovieRepository
         return $row ? self::mapRow($row, $language) : null;
     }
 
-    /** @return string[] */
-    /** @param string $view 'watchlist' | 'watched' | anything else = all movies */
+    /** @param string $view 'watchlist' | 'watched' | anything else = all movies
+     *  @return string[] */
     public function distinctGenres(string $view): array
     {
         $sql = match ($view) {

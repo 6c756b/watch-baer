@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace WatchBaer\Sync;
 
 use WatchBaer\Db\Database;
@@ -22,7 +24,7 @@ final class ContinueWatchingBuilder
         WHERE sp.completed > 0
           AND sp.completed < sp.aired
           AND sp.next_episode_first_aired IS NOT NULL
-          AND sp.next_episode_first_aired <= NOW()
+          AND sp.next_episode_first_aired <= CAST(@today AS DATE)
           AND sp.hidden = 0";
 
     public function build(string $sort = 'new'): array
