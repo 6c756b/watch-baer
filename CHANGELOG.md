@@ -5,6 +5,71 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [1.0.0] - 2026-12-28
+
+### Added
+
+- **A new frontend in `frontend-new/`**, now the default for `dev/start.sh` and `deploy/deploy.sh`.
+  It covers everything the old one does, on the same backend and database:
+  - The list stays visible next to the details on wide screens. Changing filters, sorting or tabs
+    never changes the opened title.
+  - The whole library is filtered and sorted in the browser, and the last known state shows up at
+    once from a local cache.
+  - Ticking off episodes shows immediately and can be undone.
+  - Three columns also on tablets, from 800px on (iPad Air in portrait), with a narrower navigation.
+  - Search covers your own titles and TMDB together, from every page (`/` or `Cmd+K`).
+  - Installable on the homescreen, starts without a connection (read-only).
+  - Links to pages of the old frontend are redirected.
+  - Usable with keyboard and screen reader: closing the details returns to the row, every view has its
+    own page title, messages with "Undo" wait while pointer or focus are on them, large type works.
+  - Phones in landscape show the list instead of mostly controls, nothing is cut off at the side.
+- Movies can be marked as not watched again (`POST /api/unwatch/movie`), right after marking them via
+  "Undo" or later on their page. That made the confirmation dialog unnecessary, so it is gone.
+- The old frontend stays available in `frontend/`: pass `--old` to either script. Going back also
+  removes the new one's service worker from the browsers that used it.
+- Automated tests in `tests/`, started with `dev/test.sh`: the API and the most important steps in the
+  browser, against a database and a stand-in for TMDB of their own.
+- `npm run lint` and `npm run format` (ESLint, Prettier) in `frontend-new/`.
+- `GET /api/library` returns every show and movie in one slim response, for frontends that filter
+  and sort in the browser. Read-only, no migration, existing endpoints are unchanged.
+
+### Changed
+
+- `dev/start.sh` reuses a running backend instead of stopping with an error, and starts it with
+  several workers, so a running sync no longer blocks other requests.
+- Every refresh of a show also updates air dates and titles of its latest and still open seasons, a
+  full sync those of all seasons. Before, they only changed together with the number of episodes, so
+  episodes without a date at first never appeared in Continue Watching.
+- `GET /api/library` answers with an empty 304 when nothing has changed (`ETag`).
+- Recommendations are fetched from TMDB at the same time instead of one after the other.
+- Ticking something off, the watchlist and "watched" no longer wait for TMDB when the title is known.
+- Whether an episode is out follows the calendar day of `cron.timezone` in `config.php`, not UTC.
+- When TMDB cannot be reached, the API answers with 502 `tmdb_unavailable` and logs it, instead of
+  claiming that nothing was found. Invalid input is refused with 400 instead of failing with 500.
+- The complete TMDB answers (`raw_json`) are no longer stored, nothing ever read them. Migration 016
+  removes the columns. It is optional, run it after updating the backend: older versions still need them.
+
+### Fixed
+
+- A TMDB outage while a show got new episodes no longer resets its progress to 0/0. Shows that were
+  damaged this way repair themselves with the next refresh.
+- Marking several seasons is saved completely or not at all, and episodes that were already watched
+  keep their date.
+- The new frontend says so if a change could not be saved because the session had expired.
+
+### Security
+
+- The login limit counts attempts before checking the password, treats an IPv6 network as one client,
+  and adds a limit for all addresses together.
+- Sessions last 30 days from the last visit instead of from the login, and end when the password is
+  changed. **Everyone has to log in once after this update.**
+- PHP warnings only go to the error log, never into a response.
+- The session cookie has its own name and is limited to the app's folder, so other PHP apps on the
+  same domain no longer share the session.
+- Security headers for the API and the new frontend, including a content security policy.
+
 ## [0.8.0] - 2026-10-17
 
 ### Added
