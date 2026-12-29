@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
+### Added
+
+- Recommendations say which of your rated titles they are based on.
+- `deploy/deploy.sh --dry-run` shows what an upload would change on the server.
+
+### Changed
+
+- The library starts with the watchlist instead of everything, "All" is the last tab. A search still
+  covers the whole library and returns to the previous tab when it is cleared.
+- Recommendations start from up to 20 of your best rated titles instead of 5. What goes with several of
+  them comes first. Titles you know, and those badly or hardly rated on TMDB, are left out.
+- Discover, search and filmographies show your rating or else TMDB's instead of a button for the
+  watchlist. Titles are added to it in their details.
+- The details, tidied up:
+  - What to tick next is a card with the episode's title.
+  - Watchlist, collection and streaming are small chips that keep their label and place.
+  - Your rating is the button to change it.
+  - A note stands in a box of its own, with a button to edit it.
+  - "Stop watching" is at the very end, and gone for finished shows.
+- Tablets in landscape keep the narrow navigation, list and details are equally wide. The names next to
+  the icons appear from 1280px on. The logo starts level with the page title, without a gap above.
+- The counts in the library's tabs stand out from their labels, and scrollbars are hidden in the
+  three-column layout.
+- `deploy/deploy.sh` lists the files it is going to delete on the server and asks first. It refuses a
+  target folder that doesn't match `BASE_PATH` or holds something else, and unencrypted connections.
+
+### Fixed
+
+- People with several roles in one title, or titles listing a person twice, crashed the page with
+  "500 Internal Error".
+
 ## [1.0.0] - 2026-12-28
 
 ### Added
