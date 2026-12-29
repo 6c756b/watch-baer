@@ -763,18 +763,22 @@ final class SyncService
     }
 
     /** Cast row for a movie/show detail page -- capped at 20 to keep the row a reasonable
-     *  size on heavily-cast titles. @param 'movie'|'show' $type */
+     *  size on heavily-cast titles. Several roles of one person become one entry. @param 'movie'|'show' $type */
     public function castFor(string $type, int $tmdbId): array
     {
         $credits = $type === 'show' ? $this->tmdb->getShowCredits($tmdbId) : $this->tmdb->getMovieCredits($tmdbId);
-        $cast = array_slice($credits['cast'] ?? [], 0, 20);
+        $cast = $credits['cast'] ?? [];
+        $characters = [];
+        foreach ($cast as $c) {
+            $characters[$c['id']][] = $c['character'] ?? '';
+        }
 
         return array_map(fn ($c) => [
             'personId' => $c['id'],
             'name' => $c['name'],
-            'character' => $c['character'] ?? '',
+            'character' => implode(', ', array_unique(array_filter($characters[$c['id']]))),
             'photoUrl' => TmdbClient::imageUrl($c['profile_path'] ?? null, 'w300'),
-        ], $cast);
+        ], array_slice(self::dedupeById($cast), 0, 20));
     }
 
     /** Watch-provider availability for the detail page -- live per-view, not cached (see the
@@ -880,8 +884,9 @@ final class SyncService
 
         // combined_credits mixes movie and tv cast entries in one 'cast' array, distinguished
         // by TMDB's own 'media_type' field.
-        $movieItems = array_map(fn ($i) => $i + ['_type' => 'movie'], array_values(array_filter($cast, fn ($i) => $i['media_type'] === 'movie')));
-        $showItems = array_map(fn ($i) => $i + ['_type' => 'show'], array_values(array_filter($cast, fn ($i) => $i['media_type'] === 'tv')));
+        // Several roles in one title are several entries, so they are merged before the cap.
+        $movieItems = array_map(fn ($i) => $i + ['_type' => 'movie'], self::dedupeById(array_filter($cast, fn ($i) => $i['media_type'] === 'movie')));
+        $showItems = array_map(fn ($i) => $i + ['_type' => 'show'], self::dedupeById(array_filter($cast, fn ($i) => $i['media_type'] === 'tv')));
 
         $items = array_merge($movieItems, $showItems);
         usort($items, fn ($a, $b) => (self::yearFrom($b['release_date'] ?? $b['first_air_date'] ?? null) ?? 0)
@@ -975,9 +980,11 @@ final class SyncService
     /** TMDB-enriches + watched-flags a flat list of same-type raw TMDB show/movie list items
      *  (search/trending/popular/similar/recommendations all share this shape) into the
      *  SearchResult card shape. List items already carry poster/overview/genre_ids in the
-     *  active language -- no separate detail lookup needed. @param 'show'|'movie' $type */
+     *  active language -- no separate detail lookup needed. TMDB repeats titles in some lists,
+     *  the result has each one once. @param 'show'|'movie' $type */
     private function mapDiscoverList(array $items, string $type): array
     {
+        $items = self::dedupeById($items);
         $tmdbIds = array_map(fn ($i) => $i['id'], $items);
         // "Already watched"/"already on watchlist" are judged from the local DB (same source
         // the rest of the app trusts), not a live call per result.

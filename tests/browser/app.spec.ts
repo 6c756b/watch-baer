@@ -188,3 +188,10 @@ test("sorting by rating: the own ones first, the rest by TMDB's", async ({ page 
   await page.goto("/library?type=movie&sort=rating&dir=asc");
   await expect(titles).toHaveText(["D own 6", "F own 6, better on TMDB", "E own 9", "B low", "C high", "A none"]);
 });
+
+test("a person with several roles in one title", async ({ page }) => {
+  await page.goto(`/library?open=show-${SHOW.id}`);
+  await expect(page.locator(".detail")).toContainText("Twin A, Twin B");
+  await page.goto("/library?open=person-7");
+  await expect(page.locator(".detail").getByRole("link", { name: /Test (Show|Movie)/ })).toHaveCount(2);
+});

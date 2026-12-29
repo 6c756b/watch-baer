@@ -19,6 +19,14 @@ function answer(path, query) {
     if (!sub) return asShow(show);
   }
   if (type === "movie" && state.movies[id] && !sub) return asMovie(state.movies[id]);
+  // Several roles in the same title are several entries, here as on TMDB.
+  if (type === "person" && sub === "combined_credits") {
+    const twice = (titles, media_type) => Object.values(titles).flatMap((title) => [{ ...title, media_type }, { ...title, media_type }]);
+    return { cast: [...twice(Object.values(state.shows).map(asShow), "tv"), ...twice(Object.values(state.movies).map(asMovie), "movie")] };
+  }
+  if (sub === "credits" || sub === "aggregate_credits") {
+    return { cast: [{ id: 7, name: "Ada", character: "Twin A" }, { id: 8, name: "Bob", character: "" }, { id: 7, name: "Ada", character: "Twin B" }] };
+  }
   // Everything else exists but is empty (cast, related titles, ...).
   return { id: Number(id), name: "Test", biography: "", results: [], cast: [], keywords: [], parts: [] };
 }
