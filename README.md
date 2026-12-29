@@ -19,11 +19,11 @@
 
 ## Why
 
-[watch]Bär started as a self-hosted companion to Trakt.tv, built around one question: *what should I watch next?* When Trakt moved API access behind a paid VIP tier, [TMDB](https://www.themoviedb.org/) took over as the sole data source instead — watched status, ratings, watchlist and collection already lived purely in the app's own database by then, so nothing else had to change. A Continue Watching queue, a searchable library, and nothing else you didn't ask for.
+[watch]Bär started as a self-hosted companion to Trakt.tv, built around one question: *what should I watch next?* When Trakt moved API access behind a paid VIP tier, [TMDB](https://www.themoviedb.org/) took over as the sole data source instead — watched status, ratings, watchlist and collection already lived purely in the app's own database by then, so nothing else had to change. An "Up next" queue, a searchable library, and nothing else you didn't ask for.
 
 ## Features
 
-- **Continue Watching** — every started show with aired episodes you haven't seen yet, sorted by newest
+- **Up next** — every started show with aired episodes you haven't seen yet, sorted by newest
   or longest waiting; tick off the next episode right in the list, "Undo" included
 - **Library** — starts with your watchlist, further tabs hold what you are watching, what waits for new
   episodes, what is done, and everything. Shows and movies together or on their own, filtered by genre,
@@ -44,7 +44,7 @@
 - **My streaming services** — pick your subscriptions in Settings, show and movie pages name the ones a
   title is included with
 - **Private notes** — a short note per movie/show, visible only to you
-- **Cancel a show** — drop it from Continue Watching without touching watch history, one click to
+- **Cancel a show** — drop it from "Up next" without touching watch history, one click to
   resume tracking later
 - **Ratings** — rate shows and movies, stored locally and the basis for your recommendations
 - **Automatic sync, no cron needed** — cached TMDB metadata (posters, translations, episode info)
@@ -62,7 +62,7 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/continue-watching.png" alt="Continue Watching view" width="100%" />
+  <img src="docs/screenshots/continue-watching.png" alt="Up next view" width="100%" />
   <br /><br />
   <img src="docs/screenshots/library-dark.png" alt="Library view in dark mode" width="100%" />
 </p>

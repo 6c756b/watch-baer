@@ -330,3 +330,22 @@ test("recommendations say which rated titles they are based on", async ({ page }
   await page.reload();
   await expect(page.locator("main .list > li")).toContainText("Weil dir Test Show und Second Show gefallen");
 });
+
+test("the navigation fits into one line in every language", async ({ page }) => {
+  for (const language of ["de", "en"]) {
+    sql(`UPDATE app_settings SET language = '${language}'`);
+    for (const width of [390, 820, 1180, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto("/settings");
+      await expect(page.locator("html")).toHaveAttribute("lang", language);
+      const wrapped = await page.locator(".nav > *").evaluateAll((links) =>
+        links.filter((link) => {
+          const range = document.createRange();
+          range.selectNodeContents([...link.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!);
+          return new Set([...range.getClientRects()].map((rect) => rect.top)).size > 1;
+        }).map((link) => link.textContent),
+      );
+      expect(wrapped, `${language} ${width}`).toEqual([]);
+    }
+  }
+});

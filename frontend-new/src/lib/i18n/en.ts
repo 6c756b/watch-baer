@@ -1,6 +1,6 @@
 export default {
   "nav.main": "Main navigation",
-  "nav.watching": "Continue watching",
+  "nav.watching": "Up next",
   "nav.library": "Library",
   "nav.discover": "Discover",
   "nav.settings": "Settings",

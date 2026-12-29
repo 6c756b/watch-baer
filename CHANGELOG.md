@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- "Continue watching" is called "Up next" in English. The old name needed two lines in the navigation.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added
