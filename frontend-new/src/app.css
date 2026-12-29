@@ -91,8 +91,18 @@ h3, .list :is(h2, h4) { font-size: 1.0625rem; overflow-wrap: anywhere; }
 .tick[aria-pressed="true"] { color: var(--accent); }
 .tick[aria-pressed="true"] svg { border-color: transparent; background: var(--selected); }
 .tick:disabled { cursor: default; }
-.btn.on, .btn.active { background: var(--selected); color: var(--accent); }
-.btn.active { border: 1.5px solid var(--accent); }
+.btn.active { border: 1.5px solid var(--accent); background: var(--selected); color: var(--accent); }
+/* What to tick next. The whole card is the button, the circle is the one known from the lists */
+.card { position: relative; display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-sm) var(--space-sm) var(--space-m); border-radius: var(--radius); background: var(--surface); }
+.card > .grow > * { display: block; }
+.card .check { border-color: var(--accent); background: var(--bg); color: var(--accent); }
+/* Small marks inside a full tap target, which brings the gap between the lines and around them */
+.chips { gap: 0 var(--space-s); margin-block: calc(-1 * var(--space-xs)); }
+.chip { display: inline-flex; align-items: center; min-height: var(--tap); font-size: 0.875rem; font-weight: 500; white-space: nowrap; }
+.chip span { display: flex; align-items: center; gap: var(--space-xs); padding: var(--space-xs) var(--space-s) var(--space-xs) var(--space-xs); border: 1px solid var(--line); border-radius: 99px; }
+.chip svg { width: 16px; height: 16px; color: var(--muted); }
+.chip[aria-pressed="true"] span { border-color: transparent; background: var(--selected); color: var(--accent); }
+.chip[aria-pressed="true"] svg { color: inherit; }
 .link { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--accent); font-weight: 500; }
 .link:disabled { color: var(--muted); cursor: default; }
 .link.muted { color: var(--muted); }
@@ -114,11 +124,11 @@ progress::-moz-progress-bar { background: var(--accent); }
 .row + .choices, .choices + .choices { margin-top: var(--space-s); }
 /* Counts stand below their label until there is enough room for all of them in one line */
 .choices { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
-.choices > * { display: flex; align-items: center; gap: var(--space-xs); min-height: var(--tap); padding: 0 var(--space-sm); border-radius: var(--radius); color: var(--muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
+.choices > * { display: flex; align-items: center; gap: var(--space-xs); min-height: var(--tap); padding: 0 var(--space-sm); border-radius: var(--radius); font-weight: 500; white-space: nowrap; cursor: pointer; }
 .choices .muted { font-weight: 400; }
+.choices:has(.muted) { column-gap: 0; }
 .choices > :has(.muted) { flex-direction: column; justify-content: center; gap: 0; padding: 0 var(--space-s); line-height: 1.2; }
 .choices > [aria-pressed="true"], .choices > :has(:checked) { background: var(--selected); color: var(--accent); }
-.choices [aria-pressed="true"] .muted { color: inherit; }
 .choices > :disabled { opacity: 0.5; cursor: default; }
 .choices input { position: absolute; opacity: 0; }
 .choices > :has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -175,9 +185,11 @@ kbd, .config span, .rail .mascot { display: none; }
 .columns { display: flex; flex-direction: column; gap: var(--space-l); }
 .two-columns { display: none; }
 .detail summary { display: flex; align-items: center; gap: var(--space-sm); min-height: 52px; font-weight: 500; cursor: pointer; }
-.detail details .btn { margin-bottom: var(--space-sm); }
+.detail details .chip { margin-bottom: var(--space-sm); }
 .detail section { margin-top: var(--space-l); }
-.note { white-space: pre-line; }
+.note { white-space: pre-line; overflow-wrap: anywhere; }
+.box { position: relative; padding: var(--space-sm) calc(var(--tap) + var(--space-s)) var(--space-sm) var(--space-m); border: 1px solid var(--line); border-radius: var(--radius); }
+.box > .icon-btn { position: absolute; top: var(--space-xs); right: var(--space-xs); color: var(--muted); }
 .portrait { width: 144px; }
 .portrait .poster { width: 100%; }
 /* Posters and faces. The column width is also known to Strip.svelte */
@@ -223,6 +235,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 
 /* Room for the counts next to their labels */
 @container (min-width: 480px) {
+  .choices:has(.muted) { column-gap: var(--space-xs); }
   .choices > :has(.muted) { flex-direction: row; gap: var(--space-xs); padding: 0 var(--space-sm); }
 }
 
@@ -233,6 +246,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 @media (hover: hover) {
   .btn:not(.btn-primary):hover, .icon-btn:hover, .rail .nav > :hover, .rail .config > :hover { color: var(--accent); }
   .btn-primary:hover { filter: brightness(1.08); }
+  .card:hover .check { background: var(--accent); color: var(--on-accent); }
+  .chip:hover span { border-color: var(--accent); }
   .check:hover { border-color: var(--accent); color: var(--accent); }
   .tick:enabled:hover { color: var(--accent); }
   .tick:enabled:hover svg { border-color: var(--accent); }
@@ -270,12 +285,16 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 
 /* Three columns, from a tablet in portrait on (iPad Air: 820px): tight, with a narrow navigation */
 @media (min-width: 800px) and (min-height: 500px) {
+  /* Two bars side by side would only confuse, and nobody drags them on a touchscreen or trackpad */
+  :root, .detail { scrollbar-width: none; }
+  :root::-webkit-scrollbar, .detail::-webkit-scrollbar { display: none; }
   :root { --rail: 104px; }
-  .shell { display: grid; grid-template-columns: var(--rail) minmax(0, 1.1fr) minmax(0, 1fr); }
+  /* List and details share the space, until the list has all it needs */
+  .shell { display: grid; grid-template-columns: var(--rail) min(720px, (100vw - var(--rail)) / 2) minmax(0, 1fr); }
   .rail { position: sticky; top: 0; flex-direction: column; align-items: stretch; gap: var(--space-s); height: 100dvh; padding: var(--space-l) var(--space-s); border-right: 1px solid var(--line); }
   h1 { display: flex; align-items: center; min-height: var(--tap); }
-  /* As tall as the page title plus two rows of buttons, so the navigation starts level with the third */
-  .logo { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-s); height: calc(3 * var(--tap) + var(--space-m)); }
+  /* As tall as the page title plus one row of buttons, so the navigation starts level with the second */
+  .logo { display: flex; flex: none; flex-direction: column; align-items: center; gap: var(--space-s); height: calc(2 * var(--tap) + var(--space-s)); }
   .rail .mascot { display: block; }
   .rail .mascot, .rail .wordmark { width: 80px; }
   .nav { position: static; flex-direction: column; gap: var(--space-xs); border: 0; background: none; }
@@ -294,17 +313,22 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
   .toast { inset: auto auto var(--space-l) calc(var(--rail) + var(--space-l)); }
 }
 
-/* Enough room for a navigation with names next to the icons */
+/* Tablets in landscape */
 @media (min-width: 1024px) and (min-height: 500px) {
-  :root { --rail: 208px; }
-  .shell { grid-template-columns: var(--rail) minmax(0, 720px) minmax(400px, 1fr); }
-  .rail { padding: var(--space-l) var(--space-m); }
-  .rail .mascot { width: 144px; }
-  .rail .wordmark { width: 136px; }
-  .nav > *, .config > * { flex-direction: row; justify-content: flex-start; gap: var(--space-sm); min-height: var(--tap); padding: 0 var(--space-sm); font-size: min(1rem, 16px); }
-  kbd { display: block; margin-left: auto; color: var(--muted); font: inherit; }
   .page { padding: var(--space-l) var(--space-l) var(--space-xl); }
   .list .still { width: 144px; }
   .wide { display: inline; }
   .detail .body { padding: var(--space-l) var(--space-l) var(--space-xl); }
+}
+
+/* Enough room for a navigation with names next to the icons */
+@media (min-width: 1280px) and (min-height: 500px) {
+  :root { --rail: 208px; }
+  .rail { padding: var(--space-l) var(--space-m); }
+  /* The larger logo takes one more row */
+  .logo { height: calc(3 * var(--tap) + var(--space-m)); }
+  .rail .mascot { width: 144px; }
+  .rail .wordmark { width: 136px; }
+  .nav > *, .config > * { flex-direction: row; justify-content: flex-start; gap: var(--space-sm); min-height: var(--tap); padding: 0 var(--space-sm); font-size: min(1rem, 16px); }
+  kbd { display: block; margin-left: auto; color: var(--muted); font: inherit; }
 }

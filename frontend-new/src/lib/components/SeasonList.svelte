@@ -7,6 +7,7 @@
   import { t } from "#lib/i18n/index.svelte.ts";
   import { airDates, isOut, nextOpen, refKey } from "#lib/progress.ts";
   import { tickEpisodes } from "#lib/tick.ts";
+  import Chip from "./Chip.svelte";
   import Dialog from "./Dialog.svelte";
   import Icon from "./Icon.svelte";
 
@@ -107,13 +108,7 @@
           {/each}
         </ul>
         {#if own.some((episode) => !episode.watched)}
-          <button
-            class={["btn", { on: collected }]}
-            type="button"
-            onclick={() => setSeasonCollected(item, detail, season.number, !collected)}
-          >
-            <Icon name={collected ? "check" : "plus"} />{t(collected ? "collection.seasonOn" : "collection.seasonOff")}
-          </button>
+          <Chip label={t("collection.label")} on={collected} set={(on) => setSeasonCollected(item, detail, season.number, on)} />
         {/if}
       {/if}
     </details>

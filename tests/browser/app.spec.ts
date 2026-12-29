@@ -189,9 +189,81 @@ test("sorting by rating: the own ones first, the rest by TMDB's", async ({ page 
   await expect(titles).toHaveText(["D own 6", "F own 6, better on TMDB", "E own 9", "B low", "C high", "A none"]);
 });
 
+test("the filter tabs fit into one line on an iPad in portrait", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.goto("/library");
+  const tabs = page.locator(".toolbar .choices").last().locator("button");
+  await expect(tabs).toHaveCount(5);
+  const tops = await tabs.evaluateAll((all) => all.map((tab) => tab.getBoundingClientRect().top));
+  expect(new Set(tops).size).toBe(1);
+});
+
+test("the details tick the next episode and keep their marks in place", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.goto(`/library?open=show-${SHOW.id}`);
+  await page.getByRole("button", { name: /S1 E2.*abhaken/ }).click();
+  await expect.poll(watched).toEqual(["1\t1", "1\t2"]);
+
+  await page.request.post("/api/watchlist", { data: { itemType: "movie", id: MOVIE.id } });
+  await page.goto(`/library?open=movie-${MOVIE.id}`);
+  const chips = page.locator(".chips button");
+  await expect(chips).toHaveText(["Merkliste", "Sammlung", "Streambar"]);
+  const places = () => chips.evaluateAll((all) => all.map((chip) => [chip.getBoundingClientRect().left, chip.getBoundingClientRect().top]));
+  const before = await places();
+  expect(new Set(before.map(([, top]) => top)).size).toBe(1);
+  const collection = page.getByRole("button", { name: "Sammlung", exact: true });
+  await collection.click();
+  await expect(collection).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => sql("SELECT COUNT(*) FROM collection_items")).toEqual(["1"]);
+  expect(await places()).toEqual(before);
+});
+
 test("a person with several roles in one title", async ({ page }) => {
   await page.goto(`/library?open=show-${SHOW.id}`);
   await expect(page.locator(".detail")).toContainText("Twin A, Twin B");
   await page.goto("/library?open=person-7");
   await expect(page.locator(".detail").getByRole("link", { name: /Test (Show|Movie)/ })).toHaveCount(2);
+});
+
+test("the own rating opens the dialog to change it, a show can be stopped until it is finished", async ({ page }) => {
+  await page.goto(`/library?open=show-${SHOW.id}`);
+  const detail = page.locator(".detail");
+  await detail.getByRole("button", { name: "Bewerten" }).click();
+  await page.getByRole("button", { name: "Mit 6 von 10 bewerten" }).click();
+  await detail.getByRole("button", { name: "6 von dir" }).click();
+  await page.getByRole("button", { name: "Mit 8 von 10 bewerten" }).click();
+  await expect(detail.getByRole("button", { name: "8 von dir" })).toBeVisible();
+
+  const stop = detail.getByRole("button", { name: "Serie abbrechen" });
+  await stop.click();
+  await detail.getByRole("button", { name: "Wieder aufnehmen" }).click();
+  await expect(stop).toBeVisible();
+  await tmdb({ shows: { [SHOW.id]: { ...SHOW, status: "Ended" } } });
+  sql("UPDATE shows SET status = 'ended'");
+  for (const [season, number] of [[1, 2], [1, 3], [2, 1], [2, 2]]) {
+    await page.request.post("/api/watch/episode", { data: { showId: SHOW.id, season, number } });
+  }
+  await page.reload();
+  await expect(detail.getByText("Fertig", { exact: false }).first()).toBeVisible();
+  await expect(stop).toHaveCount(0);
+});
+
+test("a note: add, edit, remove", async ({ page }) => {
+  await page.goto(`/library?open=show-${SHOW.id}`);
+  const detail = page.locator(".detail");
+  const write = async (text: string) => {
+    await page.getByRole("textbox", { name: "Private Notiz" }).fill(text);
+    await page.getByRole("button", { name: "Speichern" }).click();
+  };
+  await detail.getByRole("button", { name: "Notiz hinzufügen" }).click();
+  await write("First");
+  await expect(detail.locator(".box")).toContainText("First");
+  await detail.getByRole("button", { name: "Notiz bearbeiten" }).click();
+  await write("Second");
+  await expect(detail.locator(".box")).toContainText("Second");
+  await expect.poll(() => sql("SELECT COUNT(*) FROM notes")).toEqual(["1"]);
+  await detail.getByRole("button", { name: "Notiz bearbeiten" }).click();
+  await write("");
+  await expect(detail.getByRole("button", { name: "Notiz hinzufügen" })).toBeVisible();
+  await expect(detail.locator(".box")).toHaveCount(0);
 });

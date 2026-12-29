@@ -3,6 +3,7 @@
   import type { LibraryItem } from "#lib/api/types.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
   import Dialog from "./Dialog.svelte";
+  import Icon from "./Icon.svelte";
 
   let { item, note }: { item: LibraryItem; note: string | null } = $props();
   let open = $state(false);
@@ -20,7 +21,15 @@
   }
 </script>
 
-<button class="link" type="button" onclick={edit}>{t(note ? "note.edit" : "note.add")}</button>
+{#if note}
+  <div class="box">
+    <p class="muted">{t("note.label")}</p>
+    <p class="note">{note}</p>
+    <button class="icon-btn" type="button" aria-label={t("note.edit")} onclick={edit}><Icon name="edit" /></button>
+  </div>
+{:else}
+  <button class="link" type="button" onclick={edit}>{t("note.add")}</button>
+{/if}
 
 <Dialog bind:open title={t("note.title")} class="sheet">
   <form class="stack" onsubmit={submit}>
