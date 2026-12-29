@@ -6,10 +6,10 @@ const LISTS: Record<string, string> = {
   "shows/watchlist": "?type=show&state=watchlist",
   "shows/waiting": "?type=show&state=waiting",
   "shows/done": "?type=show&state=done",
-  "shows/all": "?type=show",
+  "shows/all": "?type=show&state=all",
   movies: "?type=movie&state=watchlist",
   "movies/watched": "?type=movie&state=done",
-  "movies/all": "?type=movie",
+  "movies/all": "?type=movie&state=all",
   watchlist: "?state=watchlist",
   search: "",
 };

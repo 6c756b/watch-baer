@@ -48,7 +48,8 @@ export default {
   "library.search": "Search the library",
   "library.available": "available",
   "library.count": "{n} titles",
-  "library.empty": "No title matches these filters.",
+  "library.empty": "No title matches this selection.",
+  "library.showAll": "Show all",
   "library.progress": "{seen} of {all} episodes watched",
 
   "filter.title": "Filters",

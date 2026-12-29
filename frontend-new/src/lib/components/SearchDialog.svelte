@@ -26,7 +26,7 @@
 
   const own = $derived(
     query.trim()
-      ? sortItems(filterItems(library.data ?? [], { ...NO_FILTERS, q: query }), NO_FILTERS, locale.current).slice(0, MAX_OWN)
+      ? sortItems(filterItems(library.data ?? [], { ...NO_FILTERS, state: "all", q: query }), NO_FILTERS, locale.current).slice(0, MAX_OWN)
       : [],
   );
   const ownKeys = $derived(new Set(own.map(keyOf)));

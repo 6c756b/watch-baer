@@ -4,11 +4,12 @@ export const TYPES = ["show", "movie"] as const;
 export const STATES = ["watchlist", "watching", "waiting", "done"] as const satisfies LibraryState[];
 export const SORTS = ["title", "watched", "added", "year", "rating"] as const;
 
-/** The url holds everything that differs from this, so a filtered list can be bookmarked. */
+/** The library starts with what is left to watch. The url holds everything that differs from this, so
+ *  a filtered list can be bookmarked. */
 export const NO_FILTERS = {
   q: "",
   type: "",
-  state: "",
+  state: "watchlist",
   status: "",
   available: "",
   genre: "",
@@ -61,13 +62,17 @@ export function previewItem(title: Key & Pick<LibraryItem, "title" | "year" | "g
 /** The user's calendar day. Swedish dates happen to be written as YYYY-MM-DD. */
 export const today = () => new Date().toLocaleDateString("sv");
 
+/** A search covers the whole library, unless another tab was picked for it. */
+const defaultsFor = (query: string): Filters => ({ ...NO_FILTERS, state: query.trim() ? "all" : NO_FILTERS.state });
+
 export function readFilters(params: Pick<URLSearchParams, "get">): Filters {
-  const entries = Object.entries(NO_FILTERS).map(([name, value]) => [name, params.get(name) ?? value]);
+  const entries = Object.entries(defaultsFor(params.get("q") ?? "")).map(([name, value]) => [name, params.get(name) ?? value]);
   return Object.fromEntries(entries);
 }
 
 export function writeFilters(filters: Filters): URLSearchParams {
-  return new URLSearchParams(Object.entries(filters).filter(([name, value]) => value !== NO_FILTERS[name as FilterName]));
+  const defaults = defaultsFor(filters.q);
+  return new URLSearchParams(Object.entries(filters).filter(([name, value]) => value !== defaults[name as FilterName]));
 }
 
 /** `except` leaves one filter out, so its choices can show how many titles each would give. */
@@ -77,7 +82,7 @@ export function filterItems(items: LibraryItem[], filters: Filters, except?: Fil
   return items.filter(
     (item) =>
       (except === "type" || !filters.type || item.type === filters.type) &&
-      (except === "state" || !filters.state || isIn(item, filters.state)) &&
+      (except === "state" || filters.state === "all" || isIn(item, filters.state)) &&
       (!query || item.title.toLocaleLowerCase().includes(query)) &&
       (!filters.status || hasStatus(item, filters.status)) &&
       (!filters.available || item.available === (filters.available === "yes")) &&

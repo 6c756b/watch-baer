@@ -92,7 +92,7 @@ for (const [name, width, height, columns] of [
 ] as const) {
   test(`${name} shows ${columns} column(s)`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    for (const path of ["/", "/library", "/settings"]) {
+    for (const path of ["/", "/library?state=all", "/settings"]) {
       await page.goto(path);
       await expect(page.locator("main h1")).toBeVisible();
       await expect(page.locator(".detail")).toHaveCount(columns === 3 && path !== "/settings" ? 1 : 0);
@@ -106,7 +106,7 @@ for (const [name, width, height, columns] of [
 test("closing the details returns to the row they were opened from", async ({ page }) => {
   await page.request.post("/api/watchlist", { data: { itemType: "movie", id: MOVIE.id } });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/library");
+  await page.goto("/library?state=all");
   const titles = page.locator("main .list .open");
   await expect(titles).toHaveCount(2);
   await titles.first().focus();
@@ -183,9 +183,9 @@ test("sorting by rating: the own ones first, the rest by TMDB's", async ({ page 
   sql("INSERT INTO ratings (item_type, tmdb_id, rating, rated_at) VALUES ('movie', 14, 6, NOW()), ('movie', 15, 9, NOW()), ('movie', 16, 6, NOW())");
   const titles = page.locator("main .list .open");
 
-  await page.goto("/library?type=movie&sort=rating");
+  await page.goto("/library?type=movie&state=all&sort=rating");
   await expect(titles).toHaveText(["E own 9", "F own 6, better on TMDB", "D own 6", "C high", "B low", "A none"]);
-  await page.goto("/library?type=movie&sort=rating&dir=asc");
+  await page.goto("/library?type=movie&state=all&sort=rating&dir=asc");
   await expect(titles).toHaveText(["D own 6", "F own 6, better on TMDB", "E own 9", "B low", "C high", "A none"]);
 });
 
@@ -266,4 +266,42 @@ test("a note: add, edit, remove", async ({ page }) => {
   await write("");
   await expect(detail.getByRole("button", { name: "Notiz hinzufügen" })).toBeVisible();
   await expect(detail.locator(".box")).toHaveCount(0);
+});
+
+test("the library starts with the watchlist, a search covers everything", async ({ page }) => {
+  await page.request.post("/api/watchlist", { data: { itemType: "movie", id: MOVIE.id } });
+  await page.goto("/library");
+  const rows = page.locator("main .list .open");
+  const tab = (name: string) => page.locator(".toolbar .choices").last().getByRole("button", { name });
+  const search = page.getByRole("searchbox");
+  const pressed = (name: string) => expect(tab(name)).toHaveAttribute("aria-pressed", "true");
+  await expect(rows).toHaveText(["Test Movie"]);
+
+  await search.fill("test show");
+  await expect(rows).toHaveText(["Test Show"]);
+  await pressed("Alle");
+  await page.reload();
+  await expect(rows).toHaveText(["Test Show"]);
+  await search.fill("");
+  await pressed("Merkliste");
+  await expect(rows).toHaveText(["Test Movie"]);
+
+  // Another tab is returned to as well, one picked during the search stays.
+  await tab("Läuft").click();
+  await search.fill("test");
+  await expect(rows).toHaveCount(2);
+  await search.fill("");
+  await pressed("Läuft");
+  await search.fill("test");
+  await tab("Merkliste").click();
+  await page.reload();
+  await pressed("Merkliste");
+  await expect(rows).toHaveText(["Test Movie"]);
+  await search.fill("");
+  await pressed("Merkliste");
+
+  sql("DELETE FROM watchlist_items");
+  await page.goto("/library");
+  await page.getByRole("button", { name: "Alle anzeigen" }).click();
+  await expect(rows).toHaveCount(2);
 });

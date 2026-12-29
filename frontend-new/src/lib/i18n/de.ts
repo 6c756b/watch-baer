@@ -50,7 +50,8 @@ export default {
   "library.search": "In der Bibliothek suchen",
   "library.available": "vorhanden",
   "library.count": "{n} Titel",
-  "library.empty": "Kein Titel passt zu diesen Filtern.",
+  "library.empty": "Kein Titel passt zu dieser Auswahl.",
+  "library.showAll": "Alle anzeigen",
   "library.progress": "{seen} von {all} Folgen gesehen",
 
   "filter.title": "Filter",

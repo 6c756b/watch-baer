@@ -33,6 +33,8 @@
   // Leads the url instead of following it, so typing is never overwritten by a late navigation.
   let filters = $state.raw(readFilters(page.url.searchParams));
   let choosing = $state(false);
+  // The tab to return to when the search is cleared, null once another one was picked during it.
+  let before = tabBefore();
 
   const items = $derived(sortItems(filterItems(all, filters), filters, locale.current));
   const byType = $derived(filterItems(all, filters, "type"));
@@ -57,7 +59,10 @@
   });
 
   afterNavigate(({ type }) => {
-    if (type === "popstate" || type === "link") filters = readFilters(page.url.searchParams);
+    if (type === "popstate" || type === "link") {
+      filters = readFilters(page.url.searchParams);
+      before = tabBefore();
+    }
   });
 
   function set(change: Partial<Filters>) {
@@ -65,18 +70,34 @@
     setView(writeFilters(filters));
   }
 
+  function tabBefore() {
+    return filters.q.trim() && filters.state === "all" ? NO_FILTERS.state : null;
+  }
+
+  /** What was watched long ago should be found too, so a search starts with the whole library. */
+  function search(q: string) {
+    if (q.trim() && !filters.q.trim()) {
+      before = filters.state;
+      set({ q, state: "all" });
+    } else if (!q.trim() && before !== null) {
+      set({ q, state: before });
+      before = null;
+    } else set({ q });
+  }
+
+  const pickType = (type: string) => set({ type });
+  function pickState(state: string) {
+    before = null;
+    set({ state });
+  }
+
   const remove = (name: FilterName) => set(name === "sort" ? { sort: NO_FILTERS.sort, dir: "" } : { [name]: "" });
   /** Everything the dialog can set. The search text and the tabs are visible on their own. */
   const reset = () => set({ ...NO_FILTERS, q: filters.q, type: filters.type, state: filters.state });
 </script>
 
-{#snippet tab(name: "type" | "state", value: string, label: string, count: number)}
-  <button
-    type="button"
-    aria-pressed={filters[name] === value}
-    disabled={!count && filters[name] !== value}
-    onclick={() => set({ [name]: value })}
-  >
+{#snippet tab(name: "type" | "state", value: string, label: string, count: number, pick: (value: string) => void)}
+  <button type="button" aria-pressed={filters[name] === value} disabled={!count && filters[name] !== value} onclick={() => pick(value)}>
     {label} <span class="muted">{count}</span>
   </button>
 {/snippet}
@@ -90,7 +111,7 @@
         <input
           type="search"
           value={filters.q}
-          oninput={(event) => set({ q: event.currentTarget.value })}
+          oninput={(event) => search(event.currentTarget.value)}
           placeholder={t("nav.search")}
           aria-label={t("library.search")}
         />
@@ -109,17 +130,24 @@
         </button>{/if}
     </div>
     <div class="choices">
-      {@render tab("type", "", t("type.all"), byType.length)}
-      {#each TYPES as type (type)}{@render tab("type", type, t(`type.${type}s`), byType.filter((item) => item.type === type).length)}{/each}
+      {@render tab("type", "", t("type.all"), byType.length, pickType)}
+      {#each TYPES as type (type)}{@render tab(
+          "type",
+          type,
+          t(`type.${type}s`),
+          byType.filter((item) => item.type === type).length,
+          pickType,
+        )}{/each}
     </div>
     <div class="choices">
-      {@render tab("state", "", t("state.all"), byState.length)}
       {#each STATES as state (state)}{@render tab(
           "state",
           state,
           t(`state.${state}`),
           byState.filter((item) => isIn(item, state)).length,
+          pickState,
         )}{/each}
+      {@render tab("state", "all", t("state.all"), byState.length, pickState)}
     </div>
   </div>
   <div class="row wrap">
@@ -138,7 +166,12 @@
         {/each}
       </ul>
     {:else}
-      <p>{t("library.empty")} <button class="link" type="button" onclick={() => set({ ...NO_FILTERS })}>{t("filter.resetAll")}</button></p>
+      <p>
+        {t("library.empty")}
+        <button class="link" type="button" onclick={() => ((before = null), set({ ...NO_FILTERS, state: "all" }))}>
+          {t("library.showAll")}
+        </button>
+      </p>
     {/if}
   </QueryState>
 </main>
