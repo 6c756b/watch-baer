@@ -79,7 +79,9 @@ export type TitleDetail = Pick<LibraryItem, "title" | "year" | "status" | "genre
 };
 
 /** A title as TMDB lists it, in the library or not. */
-export type TitleResult = Pick<LibraryItem, "type" | "id" | "title" | "year" | "genres" | "posterUrl"> & { overview: string | null };
+export type TitleResult = Pick<LibraryItem, "type" | "id" | "title" | "year" | "genres" | "posterUrl" | "voteAverage"> & {
+  overview: string | null;
+};
 
 export type CastMember = { personId: number; name: string; character: string; photoUrl: string | null };
 

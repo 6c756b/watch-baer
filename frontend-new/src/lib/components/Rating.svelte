@@ -4,7 +4,7 @@
   import Icon from "./Icon.svelte";
 
   /** Lists show the own rating or else TMDB's. `full` is TMDB's with its source, for next to the RatingDialog. */
-  let { item, full = false }: { item: LibraryItem; full?: boolean } = $props();
+  let { item, full = false }: { item: Pick<LibraryItem, "voteAverage"> & Partial<LibraryItem>; full?: boolean } = $props();
 
   // TMDB answers 0 for titles nobody has rated yet.
   const tmdb = $derived(item.voteAverage?.toLocaleString(locale.current, { minimumFractionDigits: 1, maximumFractionDigits: 1 }));

@@ -305,3 +305,15 @@ test("the library starts with the watchlist, a search covers everything", async 
   await page.getByRole("button", { name: "Alle anzeigen" }).click();
   await expect(rows).toHaveCount(2);
 });
+
+test("results show the own rating or else TMDB's, and no button", async ({ page }) => {
+  await tmdb({ movies: { 11: { id: 11, name: "Rated", vote: 7.25 }, 12: { id: 12, name: "Unrated" } } });
+  await page.request.post("/api/rate", { data: { itemType: "show", id: SHOW.id, rating: 6 } });
+  await page.goto("/library?open=person-7");
+  const row = (name: string) => page.locator(".detail .list > li").filter({ hasText: name });
+  await expect(row("Test Show").getByRole("img", { name: "Deine Bewertung: 6 von 10" })).toBeVisible();
+  await expect(row("Rated").first().getByRole("img", { name: /Bewertung auf TMDB: 7,\d von 10/ })).toBeVisible();
+  await expect(row("Unrated")).toBeVisible();
+  await expect(row("Unrated").getByRole("img", { name: /Bewertung/ })).toHaveCount(0);
+  await expect(page.locator(".detail .list button")).toHaveCount(0);
+});

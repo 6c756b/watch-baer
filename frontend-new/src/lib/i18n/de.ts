@@ -173,7 +173,6 @@ export default {
   "genre.western": "Western",
 
   "watchlist.label": "Merkliste",
-  "watchlist.addTitle": "{title} auf die Merkliste setzen",
   "watchlist.removed": "{title}: von der Merkliste entfernt",
 
   "collection.label": "Sammlung",

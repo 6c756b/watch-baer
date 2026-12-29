@@ -1,14 +1,13 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { libraryQuery } from "#lib/api/queries.ts";
-  import { setListed } from "#lib/api/title.ts";
   import type { TitleResult } from "#lib/api/types.ts";
   import { genreName, stateName } from "#lib/format.ts";
   import { t } from "#lib/i18n/index.svelte.ts";
-  import { findItem, keyOf, previewItem } from "#lib/library.ts";
-  import Icon from "./Icon.svelte";
+  import { findItem, keyOf } from "#lib/library.ts";
   import OpenLink from "./OpenLink.svelte";
   import Picture from "./Picture.svelte";
+  import Rating from "./Rating.svelte";
 
   /** `onopen` replaces the usual way of opening, for lists inside a dialog. */
   let {
@@ -37,14 +36,5 @@
     <p class="muted clip">{facts}</p>
     <p class="muted clip">{item && !isNew ? stateName(item) : result.overview}</p>
   </div>
-  {#if isNew}
-    <button
-      class="check"
-      type="button"
-      aria-label={t("watchlist.addTitle", { title: result.title })}
-      onclick={() => setListed(item ?? previewItem(result), true)}
-    >
-      <Icon name="plus" />
-    </button>
-  {/if}
+  <Rating item={item ?? result} />
 </li>

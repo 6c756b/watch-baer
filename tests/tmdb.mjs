@@ -40,12 +40,13 @@ const asShow = (show) => ({
   status: show.status ?? "Returning Series",
   first_air_date: "2020-01-01",
   genre_ids: [18],
+  vote_average: 8.4,
   genres: [{ id: 18, name: "Drama" }],
   number_of_episodes: Object.values(show.seasons).flat().length,
   seasons: Object.entries(show.seasons).map(([number, episodes]) => ({ season_number: Number(number), episode_count: episodes.length })),
 });
 
-const asMovie = (movie) => ({ id: movie.id, title: movie.name, overview: "", status: "Released", release_date: "2020-01-01", genre_ids: [18], genres: [{ id: 18 }] });
+const asMovie = (movie) => ({ id: movie.id, title: movie.name, overview: "", status: "Released", release_date: "2020-01-01", genre_ids: [18], genres: [{ id: 18 }], vote_average: movie.vote ?? 0 });
 
 const asSeason = (show, number) =>
   show.seasons[number] && {

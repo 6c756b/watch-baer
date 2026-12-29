@@ -1007,6 +1007,7 @@ final class SyncService
             'overview' => $item['overview'] ?? null,
             'genres' => array_map([self::class, 'slugifyGenre'], TmdbClient::genreNames($genreIds, $type === 'show' ? 'tv' : 'movie')),
             'posterUrl' => TmdbClient::imageUrl($item['poster_path'] ?? null, 'w500'),
+            'voteAverage' => $item['vote_average'] ?? null,
             'watched' => isset($watchedIds[$tmdbId]),
             'onWatchlist' => isset($onWatchlistIds[$tmdbId]),
         ];
