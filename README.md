@@ -23,42 +23,39 @@
 
 ## Features
 
-- **Shows and movies, each with their own structure** — Shows: Continue Watching / Watchlist /
-  Waiting / Finished / All; Movies: Watchlist / Watched / All. Every list can be searched and filtered
-  by genre, status, year, rating and availability
 - **Continue Watching** — every started show with aired episodes you haven't seen yet, sorted by newest
-  or longest waiting, with a progress bar per show; episodes are ticked off on the show's page
+  or longest waiting; tick off the next episode right in the list, "Undo" included
+- **Library** — starts with your watchlist, further tabs hold what you are watching, what waits for new
+  episodes, what is done, and everything. Shows and movies together or on their own, filtered by genre,
+  status, year, rating and availability. Searching covers the whole library
 - **Self-managing watchlist** — "want to see, not started yet": watching a title takes it off,
   owning or being able to stream an unwatched title puts it on
-- **Search & Discover** — find any show or movie on TMDB, even ones brand new to your library, and
-  either add it to the watchlist or start watching right away; an empty search shows Recommended
-  (seeded from your own top-rated titles), Trending and Popular tabs, and every show/movie detail
-  page has a "similar titles" section
-- **Cast & filmography** — every show/movie detail page shows its main cast with photos; click through
-  to an actor's page for their bio and a filmography grid linking back into the app
-- **Where to watch** — streaming/free/rent/buy offers for your region, via a "⋮" menu entry on every
-  show/movie detail page
-- **TMDB rating, keywords and franchise collections** — TMDB's own user rating, its keyword tags, and
-  (for movies) a "part of X Collection" section linking the rest of the franchise
-- **IMDb & TMDB links** — one click from the "⋮" menu to open the title on IMDb or TMDB
+- **Search** — your own titles and everything on TMDB together, from every page (`/` or `Cmd+K`)
+- **Discover** — shows and movies for you, trending shows and popular movies. The recommendations start
+  from up to 20 of your best rated titles (7 and up): what goes with several of them comes first, what
+  you already know or what is badly rated on TMDB is left out, and each one says what it is based on
+- **Cast & filmography** — every show and movie lists its cast with photos; open a person for their bio
+  and filmography
+- **Where to watch** — streaming, free, rent and buy offers for your region, on every show and movie
+- **TMDB rating, keywords and franchise collections** — lists show your own rating or else TMDB's. Movies
+  link the rest of their franchise, every title has similar ones, its keywords and links to TMDB and IMDb
 - **Availability** — mark movies and individual show seasons as owned, or a title as "I can stream
-  this"; available titles get a badge on their cards and can be filtered for ("what can I watch
-  tonight" / "what do I still need to get"). The badge turns orange once you've caught up on watching
-  but a newer season isn't in your collection yet
-- **My streaming services** — pick your subscriptions in Settings, show/movie pages name the ones a
+  this", and filter for it ("what can I watch tonight" / "what do I still need to get")
+- **My streaming services** — pick your subscriptions in Settings, show and movie pages name the ones a
   title is included with
 - **Private notes** — a short note per movie/show, visible only to you
 - **Cancel a show** — drop it from Continue Watching without touching watch history, one click to
   resume tracking later
-- **Ratings** — rate shows and movies, stored locally and used to seed the Recommended tab
+- **Ratings** — rate shows and movies, stored locally and the basis for your recommendations
 - **Automatic sync, no cron needed** — cached TMDB metadata (posters, translations, episode info)
   refreshes per item in the background: when you open a title whose data is over a day old, and in
   small silent batches while the app is open (running shows daily, ended shows and released movies
   monthly). An optional nightly cron job and a manual "sync now" do a full refresh on top
-- **Multi-language UI** — English and German out of the box; new languages are just a new file under
-  `frontend/src/lib/i18n/locales/`, auto-discovered, no code changes needed
+- **Multi-language UI** — English and German out of the box; a new language is one more file next to
+  `frontend-new/src/lib/i18n/en.ts`, listed in `index.svelte.ts`
 - **Light/dark mode** — follows your OS by default, with a manual override that's saved to your account
-- **Responsive** — usable one-handed on a phone, not just at a desk
+- **Responsive** — list and details side by side on a desk or tablet, usable one-handed on a phone,
+  installable on the homescreen
 - **Deploy anywhere** — works at a domain root or any subfolder without touching code, single-user
   password login, no framework/Composer dependency on the backend
 
