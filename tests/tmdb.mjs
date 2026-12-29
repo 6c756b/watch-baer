@@ -8,7 +8,10 @@ function answer(path, query) {
   const [, type, id, sub, number] = path.split("/");
   if (path === "/search/tv") return { results: find(state.shows, query).map(asShow) };
   if (path === "/search/movie") return { results: find(state.movies, query).map(asMovie) };
-  // Every other title, so the order of the answers can be told apart.
+  // The titles named by the test, or else every other one.
+  if (sub === "recommendations" && type === "movie" && state.movies[id]?.leadsTo) {
+    return { results: state.movies[id].leadsTo.map((other) => asMovie(state.movies[other])) };
+  }
   if (sub === "recommendations") {
     return { results: Object.values(type === "tv" ? state.shows : state.movies).filter((title) => title.id !== Number(id)).map(type === "tv" ? asShow : asMovie) };
   }
@@ -41,12 +44,13 @@ const asShow = (show) => ({
   first_air_date: "2020-01-01",
   genre_ids: [18],
   vote_average: 8.4,
+  vote_count: 500,
   genres: [{ id: 18, name: "Drama" }],
   number_of_episodes: Object.values(show.seasons).flat().length,
   seasons: Object.entries(show.seasons).map(([number, episodes]) => ({ season_number: Number(number), episode_count: episodes.length })),
 });
 
-const asMovie = (movie) => ({ id: movie.id, title: movie.name, overview: "", status: "Released", release_date: "2020-01-01", genre_ids: [18], genres: [{ id: 18 }], vote_average: movie.vote ?? 0 });
+const asMovie = (movie) => ({ id: movie.id, title: movie.name, overview: "", status: "Released", release_date: "2020-01-01", genre_ids: [18], genres: [{ id: 18 }], vote_average: movie.vote ?? 0, vote_count: movie.votes ?? 500 });
 
 const asSeason = (show, number) =>
   show.seasons[number] && {

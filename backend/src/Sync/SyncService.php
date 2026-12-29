@@ -28,7 +28,10 @@ final class SyncService
     /** Only seed the recommendations approximation from ratings the user genuinely liked --
      *  a low rating carries no "more like this" signal. */
     private const RECOMMENDATION_MIN_RATING = 7;
-    private const RECOMMENDATION_SEED_LIMIT = 5;
+    private const RECOMMENDATION_SEED_LIMIT = 20;
+    /** What TMDB's users think. An average of only a few votes says nothing. */
+    private const RECOMMENDATION_MIN_VOTE_AVERAGE = 6.5;
+    private const RECOMMENDATION_MIN_VOTE_COUNT = 100;
 
     /** Max metadata age before an item counts as stale: opening its detail page always uses
      *  the short interval, the background refresh uses it only for still-running shows and
@@ -711,28 +714,55 @@ final class SyncService
         );
     }
 
-    /** Approximation of Trakt's personalized recommendations, which had no TMDB equivalent:
-     *  seeds TMDB's item-similarity recommendations from the user's own highest-rated local
-     *  shows/movies and merges the results. Falls back to trending/popular when there aren't
-     *  enough ratings yet to seed from. */
     public function recommendedShows(): array
     {
-        $seedIds = $this->ratings->topRatedTmdbIds('show', self::RECOMMENDATION_SEED_LIMIT, self::RECOMMENDATION_MIN_RATING);
-        if ($seedIds === []) {
-            return $this->mapDiscoverList($this->tmdb->getTrendingShows(Languages::locale($this->language)), 'show');
-        }
-        $merged = self::dedupeById($this->tmdb->getManyRecommendations($seedIds, 'tv', Languages::locale($this->language)));
-        return $this->mapDiscoverList(array_slice($merged, 0, 30), 'show');
+        return $this->recommended('show') ?: $this->trendingShows();
     }
 
     public function recommendedMovies(): array
     {
-        $seedIds = $this->ratings->topRatedTmdbIds('movie', self::RECOMMENDATION_SEED_LIMIT, self::RECOMMENDATION_MIN_RATING);
-        if ($seedIds === []) {
-            return $this->mapDiscoverList($this->tmdb->getPopularMovies(Languages::locale($this->language)), 'movie');
+        return $this->recommended('movie') ?: $this->popularMovies();
+    }
+
+    /** TMDB only knows what goes with a single title, not what the user likes. So it is asked about
+     *  each of the best rated ones: the more of them lead to a title, the better they are rated and
+     *  the higher TMDB lists it, the further up it goes. Known, badly rated and obscure titles are
+     *  left out. 'because' holds the ids of the rated titles that count most for a result.
+     *  @param 'show'|'movie' $type @return array empty without good ratings to start from */
+    private function recommended(string $type): array
+    {
+        $ratings = $this->ratings->topRated($type, self::RECOMMENDATION_SEED_LIMIT, self::RECOMMENDATION_MIN_RATING);
+        $answers = $this->tmdb->getManyRecommendations(array_keys($ratings), $type === 'show' ? 'tv' : 'movie', Languages::locale($this->language));
+
+        $items = [];
+        $scores = [];
+        $because = [];
+        foreach ($ratings as $seedId => $rating) {
+            foreach ($answers[$seedId] ?? [] as $position => $item) {
+                $id = $item['id'];
+                $items[$id] = $item;
+                // The last of the usual 20 still counts about half as much as the first.
+                $scores[$id] = ($scores[$id] ?? 0) + ($rating - self::RECOMMENDATION_MIN_RATING + 1) * (1 - $position / 40);
+                $because[$id][] = $seedId;
+            }
         }
-        $merged = self::dedupeById($this->tmdb->getManyRecommendations($seedIds, 'movie', Languages::locale($this->language)));
-        return $this->mapDiscoverList(array_slice($merged, 0, 30), 'movie');
+
+        $ids = array_keys($items);
+        $known = array_flip([
+            ...($type === 'show' ? $this->progress->watchedShowIds($ids) : $this->movies->watchedTmdbIds($ids)),
+            ...$this->watchlist->watchlistedTmdbIds($type, $ids),
+            ...$this->ratings->ratedTmdbIds($type),
+        ]);
+        $items = array_filter($items, fn (array $item) => !isset($known[$item['id']])
+            && ($item['vote_average'] ?? 0) >= self::RECOMMENDATION_MIN_VOTE_AVERAGE
+            && ($item['vote_count'] ?? 0) >= self::RECOMMENDATION_MIN_VOTE_COUNT);
+        usort($items, fn (array $a, array $b) => $scores[$b['id']] <=> $scores[$a['id']]);
+
+        return array_map(
+            // The ratings are sorted, so the first ones are the best rated.
+            fn (array $result) => $result + ['because' => array_slice($because[$result['id']], 0, 2)],
+            $this->mapDiscoverList(array_slice($items, 0, 30), $type)
+        );
     }
 
     /** @param array<int, array<string, mixed>> $items @return array<int, array<string, mixed>> first occurrence wins */

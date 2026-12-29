@@ -185,11 +185,11 @@ final class TmdbClient
     }
 
     /**
-     * What TMDB recommends to somebody who likes these titles, fetched at the same time. In the
-     * order of the ids, so those of the best rated title come first.
+     * What TMDB recommends to somebody who likes these titles, fetched at the same time.
      *
      * @param int[] $tmdbIds
      * @param 'tv'|'movie' $mediaType
+     * @return array<int, array> list items by the id they are recommended for
      * @throws TmdbUnavailableException
      */
     public function getManyRecommendations(array $tmdbIds, string $mediaType, string $locale): array
@@ -198,8 +198,7 @@ final class TmdbClient
         foreach ($tmdbIds as $id) {
             $paths[$id] = "/{$mediaType}/{$id}/recommendations";
         }
-        $answers = $this->getAll($paths, $locale);
-        return array_merge(...array_map(fn (int $id) => $answers[$id]['results'] ?? [], array_values($tmdbIds)));
+        return array_map(fn (array $answer) => $answer['results'] ?? [], $this->getAll($paths, $locale));
     }
 
     /**

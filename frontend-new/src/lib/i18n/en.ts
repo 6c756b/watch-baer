@@ -207,6 +207,8 @@ export default {
   "discover.recommendedMovies": "Movies for you",
   "discover.trendingShows": "Trending shows",
   "discover.popularMovies": "Popular movies",
+  "discover.becauseOne": "Because you like {name}",
+  "discover.becauseTwo": "Because you like {first} and {second}",
   "discover.empty": "TMDB has nothing right now. Please try again later.",
 
   "login.password": "Password",

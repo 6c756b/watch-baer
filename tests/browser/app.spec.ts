@@ -317,3 +317,16 @@ test("results show the own rating or else TMDB's, and no button", async ({ page 
   await expect(row("Unrated").getByRole("img", { name: /Bewertung/ })).toHaveCount(0);
   await expect(page.locator(".detail .list button")).toHaveCount(0);
 });
+
+test("recommendations say which rated titles they are based on", async ({ page }) => {
+  const other = (id: number, name: string) => ({ ...SHOW, id, name });
+  await tmdb({ shows: { 1: SHOW, 2: other(2, "Second Show"), 3: other(3, "New Show") } });
+  await page.request.post("/api/watchlist", { data: { itemType: "show", id: 2 } });
+  await page.request.post("/api/rate", { data: { itemType: "show", id: 1, rating: 9 } });
+  await page.goto("/discover");
+  await expect(page.locator("main .list > li")).toHaveCount(1);
+  await expect(page.locator("main .list > li")).toContainText("Weil dir Test Show gefällt");
+  await page.request.post("/api/rate", { data: { itemType: "show", id: 2, rating: 8 } });
+  await page.reload();
+  await expect(page.locator("main .list > li")).toContainText("Weil dir Test Show und Second Show gefallen");
+});

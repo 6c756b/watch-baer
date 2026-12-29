@@ -22,6 +22,12 @@
   // The library knows best what was watched, also right after a change.
   const item = $derived(findItem(library.data, key));
   const isNew = $derived(!item?.state && !item?.listedAt && !item?.progress?.hidden);
+  const reason = $derived.by(() => {
+    const ids = result.because ?? [];
+    const [first, second] = ids.map((id) => findItem(library.data, keyOf({ type: result.type, id }))?.title).filter((name) => !!name);
+    if (first && second) return t("discover.becauseTwo", { first, second });
+    return first ? t("discover.becauseOne", { name: first }) : null;
+  });
   const facts = $derived([result.year, t(`type.${result.type}`), ...result.genres.slice(0, 3).map(genreName)].filter(Boolean).join(", "));
 </script>
 
@@ -34,7 +40,7 @@
         </OpenLink>{/if}
     </svelte:element>
     <p class="muted clip">{facts}</p>
-    <p class="muted clip">{item && !isNew ? stateName(item) : result.overview}</p>
+    <p class="muted clip">{item && !isNew ? stateName(item) : (reason ?? result.overview)}</p>
   </div>
   <Rating item={item ?? result} />
 </li>

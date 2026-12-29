@@ -5,7 +5,7 @@ import { type APIRequestContext, expect, test as base } from "@playwright/test";
 
 type Episode = { date: string | null; title?: string };
 type Show = { id: number; name: string; status?: string; seasons: Record<number, Episode[]> };
-type Movie = { id: number; name: string; vote?: number };
+type Movie = { id: number; name: string; vote?: number; votes?: number; leadsTo?: number[] };
 
 const TMDB = "http://127.0.0.1:8092/control";
 const CONFIG = fileURLToPath(new URL(".tmp/config.json", import.meta.url));
