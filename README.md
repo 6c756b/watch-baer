@@ -149,7 +149,7 @@ used. `./dev/test.sh --project api` skips the browser. `npm run check` and `npm 
 
 ### Deploying
 
-`deploy/deploy.sh` builds the new frontend (`--old` for the old one) and stages a ready-to-upload folder (`dist-ftp/`) with both the frontend build and the backend — optionally uploading it straight via FTP if `deploy/.env` (copy from `deploy/.env.example`) is configured with host credentials and `lftp` is installed. Without either, it still does the build + staging so you can upload the result with any FTP client. See `deploy/.env.example` for the `BASE_PATH` setting if you're hosting in a subfolder rather than at the domain root.
+`deploy/deploy.sh` builds the new frontend (`--old` for the old one) and stages a ready-to-upload folder (`dist-ftp/`) with both the frontend build and the backend — optionally uploading it straight via FTP if `deploy/.env` (copy from `deploy/.env.example`) is configured with host credentials and `lftp` is installed. Without either, it still does the build + staging so you can upload the result with any FTP client. The upload mirrors the folder: files on the server that don't belong to the app are deleted (except `config.php`), after showing them and asking. `--dry-run` only shows what would change. See `deploy/.env.example` for the `BASE_PATH` setting if you're hosting in a subfolder rather than at the domain root.
 
 `backend/config/config.php` is deliberately never part of the automated upload — it holds your secrets and is uploaded once, by hand.
 
